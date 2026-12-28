@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>NDC + ISO 8583 Message Parser</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg:#f4f5f8; --panel:#fff; --raise:#f0f2f6; --line:#dfe3ea; --text:#1a2030; --muted:#5d677a;
+  --accent:#2456cf; --accent-bg:#e8eefc; --on-accent:#fff;
+  --good:#157347; --good-bg:#e2f4ea; --bad:#b4232c; --bad-bg:#fce8e9; --warn:#8a5700; --warn-bg:#fdf2dc;
+  --sans:system-ui,"Segoe UI",sans-serif; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg:#11141a; --panel:#181c24; --raise:#212631; --line:#2c3340; --text:#e4e8f0; --muted:#98a2b5;
+  --accent:#83a8ff; --accent-bg:#202c49; --on-accent:#0e1422;
+  --good:#6fd39c; --good-bg:#17332a; --bad:#ff959b; --bad-bg:#3d2024; --warn:#f0bd62; --warn-bg:#382d17;
+}
+* { box-sizing:border-box; margin:0; }
+[hidden] { display:none !important; }
+body { height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); font:14px/1.45 var(--sans); }
+button,select,input,textarea { font:inherit; color:inherit; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.btn { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; white-space:nowrap; }
+.btn:hover { background:var(--raise); }
+.btn:disabled { opacity:.5; cursor:default; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
+.btn.primary:hover { filter:brightness(1.08); }
+.btn.quiet { border-color:transparent; background:none; color:var(--muted); padding:4px 8px; }
+.btn.quiet:hover { color:var(--text); background:var(--raise); }
+.mono { font-family:var(--mono); font-size:13px; }
+
+header { display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+header h1 { font-size:16px; font-weight:650; margin-right:10px; }
+header .gap { flex:1; }
+header label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+#examples { max-width:190px; }
+#live { display:flex; align-items:center; gap:7px; }
+#live::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--muted); }
+#live.on { color:var(--good); } #live.on::before { background:var(--good); }
+#live.lost { color:var(--bad); } #live.lost::before { background:var(--bad); }
+
+.app { flex:1; min-height:0; display:grid; grid-template-columns:minmax(290px,360px) 1fr; }
+aside { display:flex; flex-direction:column; min-height:0; background:var(--panel); border-right:1px solid var(--line); }
+.tools { display:flex; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); }
+.tools input { flex:1; min-width:0; }
+.tools input,.tools select { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 9px; }
+#list { flex:1; overflow-y:auto; }
+.row { display:grid; grid-template-columns:1fr auto; gap:1px 10px; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); padding:9px 12px 9px 14px; cursor:pointer; }
+.row:hover { background:var(--raise); }
+.row[aria-current=true] { background:var(--accent-bg); box-shadow:inset 3px 0 var(--accent); }
+.row .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.row .a { font-variant-numeric:tabular-nums; }
+.row .s { color:var(--muted); font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.good { color:var(--good); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+.listfoot { display:flex; align-items:center; gap:4px; padding:8px 12px; border-top:1px solid var(--line); color:var(--muted); }
+.listfoot span { flex:1; }
+.empty { padding:28px 20px; color:var(--muted); }
+
+main { overflow-y:auto; min-width:0; }
+.wrap { max-width:1080px; margin:0 auto; padding:22px 26px 40px; }
+h2 { font-size:21px; font-weight:650; line-height:1.25; text-wrap:balance; }
+.sub { color:var(--muted); margin-top:3px; }
+.facts { display:flex; flex-wrap:wrap; gap:12px 34px; margin:18px 0; }
+.facts dt { color:var(--muted); font-size:12.5px; }
+.facts dd { margin:0; font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; }
+.link { background:none; border:0; padding:0; color:var(--accent); cursor:pointer; font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+.notice { background:var(--warn-bg); color:var(--warn); border-radius:6px; padding:9px 12px; margin:0 0 14px; overflow-wrap:anywhere; }
+.notice.err { background:var(--bad-bg); color:var(--bad); }
+aside .notice { margin:10px 12px; font-size:13px; }
+.tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin-bottom:14px; overflow-x:auto; }
+.tabs button { background:none; border:0; border-bottom:2px solid transparent; padding:8px 12px; cursor:pointer; color:var(--muted); white-space:nowrap; }
+.tabs button:hover { color:var(--text); }
+.tabs button[aria-selected=true] { color:var(--text); border-color:var(--accent); font-weight:600; }
+
+.scroll { overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+table { width:100%; border-collapse:collapse; }
+th { text-align:left; font-size:12.5px; font-weight:600; color:var(--muted); padding:8px 12px; border-bottom:1px solid var(--line); }
+td { padding:7px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+tr:last-child td { border-bottom:0; }
+td.id { font-family:var(--mono); font-size:12.5px; color:var(--muted); white-space:nowrap; width:58px; }
+td.nm { width:30%; }
+td.vl { overflow-wrap:anywhere; }
+td.num { text-align:right; font-variant-numeric:tabular-nums; }
+.val { display:inline; background:none; border:0; border-radius:4px; padding:1px 4px; margin-left:-4px; text-align:left; cursor:text; font-family:var(--mono); font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.val:hover { background:var(--raise); box-shadow:0 0 0 1px var(--line); }
+.val.none { color:var(--muted); font-family:var(--sans); }
+.note { color:var(--muted); font-size:13px; }
+.note.bad { color:var(--bad); }
+#build td { padding:6px 8px; } #build td.nm { width:26%; } #build td.vl { width:60%; } #build .bfield { min-width:120px; } #build td .btn { padding:4px 6px; }
+tr.edited { background:var(--accent-bg); }
+tr.diff { background:var(--warn-bg); }
+.form { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px 16px; margin:18px 0; }
+.form label { display:block; color:var(--muted); font-size:12.5px; }
+.form input,.form select,.bar select { width:100%; margin-top:4px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font-size:14px; }
+.bar select { width:auto; max-width:min(340px,100%); margin:0; }
+.bfield { width:100%; font-family:var(--mono); font-size:13px; padding:5px 8px; background:var(--bg); border:1px solid var(--line); border-radius:4px; }
+.bfield[aria-invalid=true],.form [aria-invalid=true] { border-color:var(--bad); }
+.secret:not(:focus) { -webkit-text-security:disc; }
+.edit { width:100%; font-family:var(--mono); font-size:13px; padding:4px 7px; background:var(--bg); border:1px solid var(--accent); border-radius:4px; }
+pre { font-family:var(--mono); font-size:12.5px; line-height:1.6; padding:14px; margin:0; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+pre.wrapit { white-space:pre-wrap; overflow-wrap:anywhere; }
+pre .sep { color:var(--bad); font-weight:700; } pre .off { color:var(--muted); }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+.bar .gap { flex:1; }
+.seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; flex-wrap:wrap; }
+.seg button { background:var(--panel); border:0; padding:6px 11px; cursor:pointer; color:var(--muted); }
+.seg button[aria-pressed=true] { background:var(--accent-bg); color:var(--accent); font-weight:600; }
+#inp { width:100%; height:min(46vh,420px); resize:vertical; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; font-family:var(--mono); font-size:13px; line-height:1.55; margin:16px 0 12px; }
+#paste.drop #inp { border-color:var(--accent); background:var(--accent-bg); }
+dialog { margin:auto; width:min(640px,92vw); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:22px 24px; }
+dialog::backdrop { background:rgb(0 0 0 / .45); }
+dialog h3 { font-size:15px; margin:16px 0 4px; }
+dialog p { color:var(--muted); }
+dialog pre { background:var(--bg); padding:9px 12px; margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:820px) {
+  body { height:auto; min-height:100vh; } .app { grid-template-columns:1fr; } aside { border-right:0; border-bottom:1px solid var(--line); } #list { max-height:38vh; } .wrap { padding:18px 14px; }
+  td.nm { width:auto; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>NDC Parser</h1>
+  <button class="btn primary" id="btn-new">Paste or open</button>
+  <button class="btn" id="btn-build">New ISO message</button>
+  <select class="btn" id="examples" aria-label="Load an example"></select>
+  <span class="gap"></span>
+  <button class="btn" id="live">Live capture off</button>
+  <label><input type="checkbox" id="mask" checked> Mask card data</label>
+  <button class="btn" id="theme">Dark</button>
+</header>
+<div class="app">
+  <aside aria-label="Messages">
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search messages" aria-label="Search messages">
+      <select id="filter" aria-label="Filter messages">
+        <option value="all">All</option><option value="req">Requests</option><option value="resp">Responses</option>
+        <option value="declined">Declined</option><option value="warn">Warnings</option><option value="edited">Edited</option>
+      </select>
+    </div>
+    <div id="failed"></div>
+    <div id="list"></div>
+    <div class="listfoot"><span id="count"></span><button class="btn quiet" id="btn-json">Export JSON</button><button class="btn quiet" id="btn-clear">Clear</button></div>
+  </aside>
+  <main id="main">
+    <div class="wrap" id="paste">
+      <h2>Paste messages or open a capture</h2>
+      <p class="sub">NDC or ISO 8583, as a hex dump, plain hex or text. You can also drop an Echo Mirage log or a .pcap file here.</p>
+      <textarea id="inp" spellcheck="false" aria-label="Messages to parse" placeholder="One ISO 8583 message per line, or an Echo Mirage / Wireshark hex dump"></textarea>
+      <div class="bar"><button class="btn primary" id="btn-parse">Parse</button><button class="btn" id="btn-file">Open file</button><input type="file" id="file" multiple hidden><span class="note">Ctrl+Enter to parse. Nothing leaves this page.</span></div>
+    </div>
+    <div class="wrap" id="build" hidden></div>
+    <div class="wrap" id="detail" hidden></div>
+  </main>
+</div>
+<dialog id="live-help">
+  <h2>Live capture</h2>
+  <p>Run one of these in the project folder, then open the address it prints. Messages appear here as they are captured.</p>
+  <h3>Echo Mirage</h3>
+  <p>In Echo Mirage's configuration, set a PCap or Traffic log filename, and enable Log on the rules you want. A filename without a path is saved in %AppData%\Echo Mirage. Then follow it:</p>
+  <pre>node live/bridge.js watch "$env:APPDATA\Echo Mirage\traffic.pcap"</pre>
+  <h3>Network interface (Wireshark must be installed)</h3>
+  <pre>node live/bridge.js capture --port 9000</pre>
+  <h3>Relay between terminal and host</h3>
+  <pre>node live/bridge.js relay --listen 127.0.0.1:9000 --target HOST:9000</pre>
+  <div class="bar" style="margin:16px 0 0"><span class="gap"></span><button class="btn" id="live-close">Close</button></div>
+</dialog>
+<script>
+// ===== CORE (no DOM access; the tests load this block on its own) =====
+const FS=0x1C, GS=0x1D;
+const hx=b=>b.toString(16).toUpperCase().padStart(2,'0');
+const toHex=bytes=>Array.from(bytes,hx).join('');
+const fromHex=h=>(h.match(/../g)||[]).map(x=>parseInt(x,16));
+const isHex=s=>s.length>0&&s.length%2===0&&/^[0-9A-Fa-f]+$/.test(s);
+// Lossless text form: anything unprintable becomes \xNN, so editing never corrupts binary data.
+const show=bytes=>Array.from(bytes,b=>b===0x5C?'\\\\':(b>=0x20&&b<0x7F)?String.fromCharCode(b):'\\x'+hx(b)).join('');
+function unshow(s){
+  const out=[];
+  for(let i=0;i<s.length;i++){
+    if(s[i]==='\\'){
+      const m=/^\\x([0-9A-Fa-f]{2})/.exec(s.slice(i,i+4));
+      if(m){out.push(parseInt(m[1],16));i+=3;continue;}
+      if(s[i+1]==='\\'){out.push(0x5C);i++;continue;}
+    }
+    const c=s.charCodeAt(i);
+    if(c>255) throw new Error(`Character "${s[i]}" does not fit in one byte; use \\xNN`);
+    out.push(c);
+  }
+  return out;
+}
+
+// EBCDIC (cp037 subset used in ISO 8583 traffic)
+const E2A={0x40:' ',0x4B:'.',0x4C:'<',0x4D:'(',0x4E:'+',0x50:'&',0x5A:'!',0x5B:'$',0x5C:'*',0x5D:')',0x5E:';',0x60:'-',0x61:'/',
+  0x6B:',',0x6C:'%',0x6D:'_',0x6E:'>',0x6F:'?',0x7A:':',0x7B:'#',0x7C:'@',0x7D:"'",0x7E:'=',0x7F:'"'};
+[[0x81,'abcdefghi'],[0x91,'jklmnopqr'],[0xA2,'stuvwxyz'],[0xC1,'ABCDEFGHI'],[0xD1,'JKLMNOPQR'],[0xE2,'STUVWXYZ'],[0xF0,'0123456789']]
+  .forEach(([b,s])=>[...s].forEach((c,i)=>{E2A[b+i]=c;}));
+const A2E=Object.fromEntries(Object.entries(E2A).map(([b,c])=>[c,+b]));
+const ebShow=bytes=>Array.from(bytes,b=>E2A[b]??'\\x'+hx(b)).join('');
+function ebUnshow(s){
+  const out=[];
+  for(let i=0;i<s.length;i++){
+    const m=/^\\x([0-9A-Fa-f]{2})/.exec(s.slice(i,i+4));
+    if(m){out.push(parseInt(m[1],16));i+=3;}
+    else if(A2E[s[i]]!==undefined) out.push(A2E[s[i]]);
+    else throw new Error(`Character "${s[i]}" has no EBCDIC mapping; use \\xNN`);
+  }
+  return out;
+}
+
+// ----- Reference data -----
+const CURRENCY={'818':['EGP',2],'840':['USD',2],'978':['EUR',2],'826':['GBP',2],'682':['SAR',2],'784':['AED',2],'634':['QAR',2],
+  '512':['OMR',3],'414':['KWD',3],'048':['BHD',3],'400':['JOD',3],'788':['TND',3],'434':['LYD',3],'504':['MAD',2],'392':['JPY',0],
+  '156':['CNY',2],'356':['INR',2],'756':['CHF',2],'949':['TRY',2],'124':['CAD',2],'036':['AUD',2],'422':['LBP',2],'368':['IQD',3]};
+const COUNTRY={'818':'Egypt','840':'United States','826':'United Kingdom','682':'Saudi Arabia','784':'UAE','634':'Qatar','512':'Oman',
+  '414':'Kuwait','048':'Bahrain','400':'Jordan','788':'Tunisia','434':'Libya','504':'Morocco','276':'Germany','250':'France','356':'India'};
+function money(digits,cur){
+  if(!/^\d+$/.test(digits||'')) return digits;
+  const c=CURRENCY[(cur||'').slice(-3)], dp=c?c[1]:2, s=digits.padStart(dp+1,'0');
+  const whole=(dp?s.slice(0,-dp):s).replace(/^0+(?=\d)/,'');
+  return whole+(dp?'.'+s.slice(-dp):'')+(c?' '+c[0]:'')+(c?'':' (assuming 2 decimals)');
+}
+function luhn(p){
+  let t=0;
+  [...p].reverse().forEach((d,i)=>{let n=+d;if(i%2){n*=2;if(n>9)n-=9;}t+=n;});
+  return t%10===0;
+}
+const maskPan=p=>p.length>=13?p.slice(0,6)+'*'.repeat(p.length-10)+p.slice(-4):'*'.repeat(p.length);
+function maskText(t,kind){
+  if(!kind||!t) return t;
+  if(kind==='pan') return maskPan(t.trim());
+  if(kind==='acct') return t.trim().length>8?t.trim().slice(0,4)+'*'.repeat(t.trim().length-8)+t.trim().slice(-4):t.replace(/\S/g,'*');
+  if(kind==='track'){const m=/\d{12,19}/.exec(t);return m?maskPan(m[0])+' (rest of track hidden)':'(hidden)';}
+  return `(hidden, ${t.length} chars)`;
+}
+
+// ----- EMV -----
+const EMV_TAGS={'4F':'Application ID (card)','50':'Application Label','56':'Track 1 Data','57':'Track 2 Equivalent Data','5A':'PAN',
+  '5F20':'Cardholder Name','5F24':'Application Expiry Date','5F25':'Application Effective Date','5F28':'Issuer Country Code',
+  '5F2A':'Transaction Currency Code','5F30':'Service Code','5F34':'PAN Sequence Number','71':'Issuer Script Template 1',
+  '72':'Issuer Script Template 2','82':'Application Interchange Profile','84':'Dedicated File Name (AID)','87':'Application Priority',
+  '8A':'Authorisation Response Code','8E':'CVM List','91':'Issuer Authentication Data','95':'Terminal Verification Results',
+  '9A':'Transaction Date','9B':'Transaction Status Information','9C':'Transaction Type','9F02':'Amount, Authorised','9F03':'Amount, Other',
+  '9F06':'AID (terminal)','9F07':'Application Usage Control','9F08':'App Version Number (card)','9F09':'App Version Number (terminal)',
+  '9F0D':'Issuer Action Code - Default','9F0E':'Issuer Action Code - Denial','9F0F':'Issuer Action Code - Online',
+  '9F10':'Issuer Application Data','9F11':'Issuer Code Table Index','9F12':'Application Preferred Name','9F15':'Merchant Category Code',
+  '9F16':'Merchant Identifier','9F1A':'Terminal Country Code','9F1C':'Terminal Identification','9F1E':'Interface Device Serial Number',
+  '9F1F':'Track 1 Discretionary Data','9F20':'Track 2 Discretionary Data','9F21':'Transaction Time','9F26':'Application Cryptogram',
+  '9F27':'Cryptogram Information Data','9F33':'Terminal Capabilities','9F34':'CVM Results','9F35':'Terminal Type',
+  '9F36':'Application Transaction Counter','9F37':'Unpredictable Number','9F39':'POS Entry Mode','9F40':'Additional Terminal Capabilities',
+  '9F41':'Transaction Sequence Counter','9F4E':'Merchant Name and Location','9F53':'Transaction Category Code','9F5B':'Issuer Script Results',
+  '9F6E':'Form Factor / Third Party Data'};
+const EMV_SENSITIVE={'57':'track','5A':'pan','56':'track','5F20':'name','9F1F':'track','9F20':'track'};
+const AIDS={'A0000000031010':'Visa Credit/Debit','A0000000032010':'Visa Electron','A0000000033010':'Visa Interlink',
+  'A0000000041010':'Mastercard','A0000000043060':'Maestro','A0000000046000':'Cirrus','A0000000651010':'JCB',
+  'A0000000980840':'Visa US Common Debit','A0000002771010':'Interac','A000000333010101':'UnionPay Debit','A000000333010102':'UnionPay Credit'};
+const TVR=[
+  {0x80:'Offline data auth not performed',0x40:'SDA failed',0x20:'ICC data missing',0x10:'Card on exception file',0x08:'DDA failed',0x04:'CDA failed',0x02:'SDA selected'},
+  {0x80:'Card/terminal versions differ',0x40:'Expired application',0x20:'Application not yet effective',0x10:'Service not allowed',0x08:'New card'},
+  {0x80:'Cardholder verification failed',0x40:'Unrecognised CVM',0x20:'PIN try limit exceeded',0x10:'PIN pad missing/broken',0x08:'PIN not entered',0x04:'Online PIN entered'},
+  {0x80:'Over floor limit',0x40:'Lower offline limit exceeded',0x20:'Upper offline limit exceeded',0x10:'Randomly selected online',0x08:'Merchant forced online'},
+  {0x80:'Default TDOL used',0x40:'Issuer authentication failed',0x20:'Script failed before final AC',0x10:'Script failed after final AC'}];
+const TXN={'00':'Purchase','01':'Cash withdrawal','02':'Debit adjustment','09':'Purchase with cashback','20':'Refund','21':'Deposit',
+  '22':'Credit adjustment','28':'Prepaid load','30':'Available funds inquiry','31':'Balance inquiry','38':'Mini-statement (common usage)',
+  '40':'Account transfer','50':'Payment','80':'Online purchase (bank-specific)','94':'Mini-statement (bank-specific)','70':'PIN change (scheme-specific)','92':'PIN change (scheme-specific)'};
+const CVM={0:'Fail CVM',1:'Offline plaintext PIN',2:'Online PIN',3:'Offline plaintext PIN + signature',4:'Offline enciphered PIN',
+  5:'Offline enciphered PIN + signature',0x1E:'Signature',0x1F:'No CVM required',0x3F:'No CVM performed'};
+
+// Strict BER-TLV: returns null unless the whole buffer is well formed.
+function parseTlv(b){
+  const tags=[]; let i=0;
+  while(i<b.length){
+    if(b[i]===0x00||b[i]===0xFF){i++;continue;}
+    let t=[b[i++]];
+    if((t[0]&0x1F)===0x1F){do{if(i>=b.length)return null;t.push(b[i]);}while(b[i++]&0x80);}
+    if(i>=b.length) return null;
+    let len=b[i++];
+    if(len&0x80){const n=len&0x7F;if(!n||n>2||i+n>b.length)return null;len=0;for(let k=0;k<n;k++)len=len*256+b[i++];}
+    if(i+len>b.length) return null;
+    const tag=toHex(t),val=toHex(b.slice(i,i+len)); i+=len;
+    tags.push({tag,len,val,name:EMV_TAGS[tag]||'Unknown / proprietary',sensitive:EMV_SENSITIVE[tag]||null});
+  }
+  const cur=(tags.find(t=>t.tag==='5F2A')||{}).val;
+  tags.forEach(t=>{t.decoded=decodeTag(t.tag,t.val,cur);});
+  return tags.length?tags:null;
+}
+function decodeTag(t,v,cur){
+  const b=fromHex(v);
+  if(!b.length) return null;
+  switch(t){
+    case '9F02':case '9F03':return money(v,cur);
+    case '5F2A':return (CURRENCY[v.slice(-3)]||['Unknown currency'])[0];
+    case '9F1A':case '5F28':return COUNTRY[v.slice(-3)]||'Unknown country';
+    case '9A':case '5F24':case '5F25':return `20${v.slice(0,2)}-${v.slice(2,4)}-${v.slice(4,6)}`;
+    case '9F21':return v.replace(/(..)(..)(..)/,'$1:$2:$3');
+    case '9C':return TXN[v]||'Unknown';
+    case '9F36':return String(parseInt(v,16));
+    case '4F':case '84':case '9F06':return AIDS[v]||null;
+    case '9F27':return ['AAC (declined)','TC (approved offline)','ARQC (online request)','RFU'][b[0]>>6];
+    case '9F34':return `${CVM[b[0]&0x3F]||'Unknown CVM'}, result: ${['unknown','failed','successful'][b[2]]||'?'}`;
+    case '95':{const s=[];b.forEach((x,i)=>Object.keys(TVR[i]||{}).map(Number).sort((p,q)=>q-p).forEach(m=>{if(x&m)s.push(TVR[i][m]);}));return s.join(', ')||'All clear';}
+    case '57':{const m=/^(\d+)D(\d{4})(\d{3})/.exec(v);return m?`PAN ${m[1]}, exp 20${m[2].slice(0,2)}-${m[2].slice(2)}, service code ${m[3]}`:null;}
+    case '50':case '5F20':case '9F12':case '9F4E':case '9F1C':case '9F1E':case '8A':return show(b);
+  }
+  return null;
+}
+// EMV can arrive as binary, as hex text, or as hex text behind a vendor prefix.
+function findEmv(bytes){
+  const s=String.fromCharCode(...bytes);
+  for(const p of [/^5CAM[0-9A-Fa-f]{4}/,/^5CAM/,/^e/,/^/]){
+    const m=p.exec(s); if(!m) continue;
+    const rest=s.slice(m[0].length);
+    if(isHex(rest)){const t=parseTlv(fromHex(rest));if(t&&t.some(x=>EMV_TAGS[x.tag]))return t;}
+  }
+  if(!isHex(s)){const t=parseTlv(bytes);if(t&&t.some(x=>EMV_TAGS[x.tag]))return t;}
+  return null;
+}
+function trackNotes(s){
+  const m=/(\d{12,19})[=D](\d{2})(\d{2})(\d{3})?/.exec(s);
+  return m?[`PAN ${m[1]}${luhn(m[1])?'':' (fails Luhn check)'}`,`Expiry 20${m[2]}-${m[3]}`,m[4]?`Service code ${m[4]}`:''].filter(Boolean):[];
+}
+
+// ----- NDC -----
+const NDC_FUNC={'1':'Deposit and print','7':'Deposit and print','2':'Dispense and print','8':'Dispense and print','3':'Display and print',
+  '9':'Display and print','4':'Print immediate','5':'Set next state and print','6':'Night safe deposit and print',
+  'A':'Eject card, dispense and print','B':'Parallel dispense, print and card eject','C':'Parallel dispense, print and card eject',
+  'F':'Card before parallel dispense and print','P':'Print statement and wait','Q':'Print statement and set next state'};
+const NDC_CMD={'1':'Go in service','2':'Go out of service','3':'Send configuration ID','4':'Send supply counters','5':'Send tally information',
+  '6':'Send error log information','7':'Send configuration information','8':'Send date and time'};
+const NDC_DESC={'8':'Device fault','9':'Ready','A':'Command reject','B':'Ready','C':'Specific command reject','F':'Terminal state'};
+const NDC_DEV={'A':'Time-of-day clock','B':'Power failure','D':'Card reader','E':'Cash handler','F':'Depository','G':'Receipt printer',
+  'H':'Journal printer','K':'Night safe','L':'Encryptor','M':'Security camera','P':'Sensors','R':'Supervisor mode','V':'Statement printer',
+  'Y':'Coin dispenser','w':'Bunch note acceptor','q':'Cheque processor','f':'Barcode reader'};
+const NDC_SEV={'0':'no error','1':'routine','2':'warning','3':'suspend','4':'fatal'};
+const NDC_SUP={'0':'no new state','1':'sufficient','2':'low','3':'out','4':'overfill'};
+const NDC_CUST={'1':'Screen data','2':'State tables','3':'Configuration parameters','5':'FIT data','6':'Configuration ID',
+  '7':'MAC field selection (legacy)','A':'Enhanced configuration parameters','B':'MAC field selection','C':'Date and time load',
+  'E':'Dispenser currency cassette mapping'};
+const NDC_EMV={'1':'Currency data objects','2':'Transaction data objects','3':'Language support','4':'Terminal data objects','5':'Application IDs'};
+
+function parseNdc(payload){
+  const first=payload.indexOf(FS);
+  if(first<1||first>3) return null;
+  const raw=[]; let cur=[];
+  for(const b of payload){if(b===FS){raw.push(cur);cur=[];}else cur.push(b);}
+  raw.push(cur);
+  const head=show(raw[0]), cls=head[0], sub=head[1]||'';
+  let kind,type,dir='ATM → Host',names;
+  const TO_ATM='Host → ATM';
+  if(head==='11'){kind='req';type='Transaction Request';names=['Message class','LUNO','Reserved','Time variant number','Top of receipt / coordination no.','Track 2','Track 3','Operation code','Amount entry','PIN buffer (A)','Buffer B','Buffer C'];}
+  else if(head==='12'){kind='unsol';type='Unsolicited Status';names=['Message class','LUNO','Reserved','Device ID and status','Error severity','Diagnostic status','Supplies status'];}
+  else if(head==='22'){kind='sol';type='Solicited Status';names=['Message class','LUNO','Time variant number','Status descriptor','Status information'];}
+  else if(head==='23'){kind='enc';type='Encryptor Initialisation Data';names=['Message class','LUNO','Reserved','Information identifier','Encryptor information'];}
+  else if(head==='61'){kind='ej';type='Electronic Journal Upload';names=['Message class','LUNO','Reserved','Journal data'];}
+  else{
+    dir=TO_ATM;
+    if(cls==='1'){kind='cmd';type='Terminal Command';names=['Message class','LUNO','Message sequence number','Command code'];}
+    else if(cls==='3'){kind='cust';type=sub==='2'?'Interactive Transaction Response':sub==='4'?'Extended Encryption Key Change':'Customisation Data';names=['Message class','LUNO','Message sequence number','Message sub-class / identifier'];}
+    else if(cls==='4'){kind='reply';type='Transaction Reply';names=['Message class','LUNO','Message sequence number','Next state','Notes to dispense','Serial number / function / screen','Coordination / card flag / printer data'];}
+    else if(cls==='6'){kind='ejcmd';type='Electronic Journal Command';names=['Message class','LUNO','Message sequence number','Command data'];}
+    else if(cls==='8'){kind='emvcfg';type='EMV Configuration';names=['Message class','LUNO','Message sequence number','Table identifier'];}
+    else return null;
+  }
+  let emv=null; const summary=[type];
+  const fields=raw.map((r,i)=>{
+    const t=show(r), f={id:'F'+i,name:names[i]||`Field ${i}`,raw:r,text:t,notes:[],sensitive:null};
+    const n=x=>x&&f.notes.push(x);
+    if(!r.length) return f;
+    if(i===0){n(type);return f;}
+    if(kind==='req'){
+      if(i===5||i===6){f.sensitive='track';trackNotes(t).forEach(n);}
+      else if(i===7) n('Meaning is set by the bank in its state tables');
+      else if(i===8&&/^\d+$/.test(t)){n(`${money(t)}; decimals depend on the bank`);if(+t)summary.push(money(t));}
+      else if(i===9){f.sensitive='pin';if(/^[0-?]{16}$/.test(t))n('Encrypted PIN block: '+r.map(b=>(b&15).toString(16).toUpperCase()).join(''));else n('Unusual length for a 16-character PIN block');}
+      else if(i===10||i===11){f.sensitive='buffer';n('May hold a second PIN block, amount or account number');}
+      else if(i>11){
+        const e=findEmv(r);
+        if(e){emv=e;f.name='Smart card (EMV) data';f.sensitive='emv';n(`${e.length} tags, see EMV table`);}
+        else if(t[0]==='1'){f.name='Track 1';f.sensitive='track';}
+        else if(t[0]==='2'&&/^2\d{4}/.test(t)){f.name='Last transaction status';n(`Last serial number ${t.slice(1,5)}`);n({'0':'Last status: not sent','1':'Last status: good termination','2':'Last status: error'}[t[5]]);}
+        else if(t[0]==='5'){f.name='Smart card data';f.sensitive='emv';}
+        else if(t[0]==='U'||t[0]==='V'){f.name=t[0]==='U'?'New PIN (CSP)':'Confirmed PIN (CSP)';f.sensitive='pin';}
+        else if(t[0]==='w') f.name='Bunch note acceptor data';
+      }
+    }else if(kind==='reply'){
+      if(i===3) n(`Go to state ${t}`);
+      else if(i===4){const g=t.split('\\x1D')[0].match(/../g)||[];n(g.map((x,k)=>`type ${k+1}: ${+x}`).join(', '));}
+      else if(i===5){n(`Serial number ${t.slice(0,4)}`);n(`Function ${t[4]}: ${NDC_FUNC[t[4]]||'unknown'}`);n(`Screen ${t.slice(5,8)}`);if(NDC_FUNC[t[4]])summary.push(NDC_FUNC[t[4]]);}
+      else if(i===6){n(`Coordination number ${t[0]}`);n({'0':'Return card','1':'Retain card'}[t[1]]);n(t[2]&&`Printer flag ${t[2]}`);}
+      else if(i>6){const e=findEmv(r);if(e){emv=e;f.name='Smart card (EMV) data';f.sensitive='emv';}else if(t[0]==='4'||t[0]==='K'||t[0]==='L'){f.name=`Track ${t[0]==='4'?3:t[0]==='K'?1:2} write data`;f.sensitive='track';}}
+    }else if(kind==='cmd'&&i===3){n(NDC_CMD[t[0]]||'Unknown command');summary.push(NDC_CMD[t[0]]||`Command ${t}`);}
+    else if(kind==='sol'){
+      if(i===3){n(NDC_DESC[t[0]]||'Unknown descriptor');summary.push(NDC_DESC[t[0]]||t);}
+      else if(i===4){const d=show(raw[3])[0];if(d==='8')n(NDC_DEV[t[0]]);else if(d==='F')n({'1':'Configuration information','2':'Supply counters','5':'Date and time','6':'Configuration ID'}[t[0]]);}
+    }else if(kind==='unsol'){
+      if(i===3){n(NDC_DEV[t[0]]||'Unknown device');summary.push(NDC_DEV[t[0]]||t);}
+      else if(i===4) n([...t].map(c=>NDC_SEV[c]||c).join(', '));
+      else if(i===6) n([...t].map(c=>NDC_SUP[c]||c).join(', '));
+    }else if(kind==='cust'&&i===3) n(NDC_CUST[t[0]]);
+    else if(kind==='emvcfg'&&i===3) n(NDC_EMV[t[0]]);
+    if(i>=names.length&&i===raw.length-1&&f.name===`Field ${i}`&&/^[0-9A-Fa-f]{8}$/.test(t)) f.name='MAC (probable)';
+    return f;
+  });
+  return {protocol:'NDC',type,code:head,dir,summary:summary.join(' · '),format:'FS-delimited',fields,emv,warnings:[],
+    hasMac:fields.some(f=>f.name.startsWith('MAC'))};
+}
+
+// ----- ISO 8583 -----
+// spec: [type, length, prefixDigits, name, sensitive]; prefixDigits 0 = fixed length
+const ISO87={};
+`2 n 19 2 Primary account number (PAN)|pan
+3 n 6 0 Processing code
+4 n 12 0 Transaction amount
+5 n 12 0 Settlement amount
+6 n 12 0 Cardholder billing amount
+7 n 10 0 Transmission date/time (MMDDhhmmss)
+8 n 8 0 Cardholder billing fee
+9 n 8 0 Settlement conversion rate
+10 n 8 0 Billing conversion rate
+11 n 6 0 System trace audit number (STAN)
+12 n 6 0 Local time (hhmmss)
+13 n 4 0 Local date (MMDD)
+14 n 4 0 Expiration date (YYMM)|date
+15 n 4 0 Settlement date (MMDD)
+16 n 4 0 Conversion date (MMDD)
+17 n 4 0 Capture date (MMDD)
+18 n 4 0 Merchant type (MCC)
+19 n 3 0 Acquirer country code
+20 n 3 0 PAN country code
+21 n 3 0 Forwarding institution country code
+22 n 3 0 POS entry mode
+23 n 3 0 Card sequence number
+24 n 3 0 Network international ID
+25 n 2 0 POS condition code
+26 n 2 0 PIN capture code
+27 n 1 0 Authorisation ID response length
+28 x 9 0 Transaction fee
+29 x 9 0 Settlement fee
+30 x 9 0 Transaction processing fee
+31 x 9 0 Settlement processing fee
+32 n 11 2 Acquiring institution ID
+33 n 11 2 Forwarding institution ID
+34 ans 28 2 Extended PAN|pan
+35 z 37 2 Track 2 data|track
+36 ans 104 3 Track 3 data|track
+37 ans 12 0 Retrieval reference number
+38 ans 6 0 Authorisation ID
+39 ans 2 0 Response code
+40 ans 3 0 Service restriction code
+41 ans 8 0 Terminal ID
+42 ans 15 0 Card acceptor ID
+43 ans 40 0 Card acceptor name/location
+44 ans 25 2 Additional response data|private
+45 ans 76 2 Track 1 data|track
+46 ans 999 3 Additional data (ISO)
+47 ans 999 3 Additional data (national)
+48 ans 999 3 Additional data (private)|private
+49 ans 3 0 Transaction currency
+50 ans 3 0 Settlement currency
+51 ans 3 0 Billing currency
+52 b 8 0 PIN block|pin
+53 n 16 0 Security control information
+54 ans 120 3 Additional amounts|private
+55 ans 999 3 EMV / ICC data|emv
+56 ans 999 3 Reserved (ISO)
+57 ans 999 3 Reserved (national)
+58 ans 999 3 Reserved (national)
+59 ans 999 3 Reserved (national)
+60 ans 999 3 Reserved / terminal data
+61 ans 999 3 Reserved / card issuer data
+62 ans 999 3 Reserved (private)|private
+63 ans 999 3 Reserved (private)|private
+64 b 8 0 Message authentication code
+65 b 1 0 Extended bitmap indicator
+66 n 1 0 Settlement code
+67 n 2 0 Extended payment code
+68 n 3 0 Receiving institution country code
+69 n 3 0 Settlement institution country code
+70 n 3 0 Network management code
+71 n 4 0 Message number
+72 n 4 0 Last message number
+73 n 6 0 Action date (YYMMDD)
+90 n 42 0 Original data elements
+91 ans 1 0 File update code
+92 ans 2 0 File security code
+93 ans 5 0 Response indicator
+94 ans 7 0 Service indicator
+95 ans 42 0 Replacement amounts
+96 b 8 0 Message security code
+97 x 17 0 Net settlement amount
+98 ans 25 0 Payee
+99 n 11 2 Settlement institution ID
+100 n 11 2 Receiving institution ID
+101 ans 17 2 File name
+102 ans 28 2 Account identification 1 (from)|acct
+103 ans 28 2 Account identification 2 (to)|acct
+104 ans 100 3 Transaction description
+128 b 8 0 Message authentication code`.split('\n').forEach(l=>{
+  const m=/^(\d+) (\w+) (\d+) (\d) ([^|]+)(?:\|(\w+))?$/.exec(l); ISO87[m[1]]=[m[2],+m[3],+m[4],m[5],m[6]||null];
+});
+for(let i=74;i<=81;i++) ISO87[i]=['n',10,0,'Reconciliation count',null];
+for(let i=82;i<=85;i++) ISO87[i]=['n',12,0,'Reconciliation fee amount',null];
+for(let i=86;i<=89;i++) ISO87[i]=['n',16,0,'Reconciliation amount',null];
+for(let i=105;i<=127;i++) ISO87[i]=['ans',999,3,i<112?'Reserved (ISO)':i<120?'Reserved (national)':'Reserved (private)','private'];
+const ISO93={...ISO87,12:['n',12,0,'Local date/time (YYMMDDhhmmss)',null],15:['n',6,0,'Settlement date (YYMMDD)',null],
+  22:['ans',12,0,'POS data code',null],24:['n',3,0,'Function code',null],25:['n',4,0,'Message reason code',null],26:['n',4,0,'Merchant type (MCC)',null],
+  28:['n',6,0,'Reconciliation date',null],29:['n',3,0,'Reconciliation indicator',null],30:['n',24,0,'Original amounts',null],
+  39:['n',3,0,'Action code',null],43:['ans',99,2,'Card acceptor name/location',null],44:['ans',99,2,'Additional response data','private'],
+  53:['ans',48,2,'Security control information','pin'],56:['ans',35,2,'Original data elements',null]};
+const ISO_B24={41:['ans',16,0,'Terminal ID',null]};   // BASE24 widens DE41 to 16
+
+const RESP={'00':'Approved','01':'Refer to issuer','03':'Invalid merchant','04':'Pick up card','05':'Do not honour','06':'Error','10':'Partial approval',
+  '12':'Invalid transaction','13':'Invalid amount','14':'Invalid card number','15':'No such issuer','25':'Record not found','30':'Format error','36':'Restricted card',
+  '38':'PIN tries exceeded, pick up','39':'No credit account','41':'Lost card','43':'Stolen card','51':'Insufficient funds','52':'No checking account',
+  '53':'No savings account','54':'Expired card','55':'Incorrect PIN','57':'Not permitted to cardholder','58':'Not permitted to terminal',
+  '61':'Exceeds withdrawal limit','62':'Restricted card','63':'Security violation','65':'Exceeds frequency limit','68':'Response too late',
+  '75':'PIN tries exceeded','76':'Original or account not found (varies by bank)','91':'Issuer unavailable','92':'Cannot route','94':'Duplicate transmission','96':'System malfunction'};
+const NETMGT={'001':'Sign on','002':'Sign off','101':'Key change','161':'Key change','162':'New key request','201':'Cutover','301':'Echo test'};
+const ACCT={'00':'default','10':'savings','20':'checking','30':'credit','40':'universal','50':'investment'};
+const ENTRY={'00':'Unknown','01':'Manual','02':'Magnetic stripe','05':'Chip','07':'Contactless chip','80':'Chip fallback to stripe','81':'E-commerce','90':'Magnetic stripe (full track)','91':'Contactless stripe'};
+const MCC={'6010':'Teller cash disbursement','6011':'ATM','6012':'Financial institution','5411':'Grocery store','4829':'Money transfer'};
+const M_CLASS={'1':'Authorisation','2':'Financial','3':'File action','4':'Reversal','5':'Reconciliation','6':'Administrative','7':'Fee collection','8':'Network management'};
+const M_FUNC={'0':'request','1':'response','2':'advice','3':'advice response','4':'notification','5':'notification acknowledgement'};
+const M_ORIG={'0':'','1':' (repeat)','2':' (issuer)','3':' (issuer repeat)','4':' (other)','5':' (other repeat)'};
+
+// enc: {num:'ascii'|'ebcdic'|'bcd', bmp:'hex'|'bin', binHex:bool}
+const SPECS={};
+for(const [v,base] of [['87',ISO87],['93',ISO93]]){SPECS[v+'standard']=base;SPECS[v+'BASE24']={...base,...ISO_B24};}
+const chars=(b,enc)=>enc.num==='ebcdic'?ebShow(b):show(b);
+const unchars=(s,enc)=>enc.num==='ebcdic'?ebUnshow(s):unshow(s);
+const packed=(type,enc)=>enc.num==='bcd'&&(type==='n'||type==='z');
+
+function decodeIso(b,start,enc,dialect){
+  let p=start; const errors=[],warnings=[],fields=[];
+  const take=n=>{if(p+n>b.length)return null;const r=b.slice(p,p+n);p+=n;return r;};
+  const mtiRaw=take(enc.num==='bcd'?2:4); if(!mtiRaw) return null;
+  const mti=enc.num==='bcd'?toHex(mtiRaw):chars(mtiRaw,enc);
+  if(!/^[012][1-8][0-5][0-5]$/.test(mti)) return null;
+  const v93=mti[0]!=='0', specs=SPECS[(v93?'93':'87')+dialect];
+  const bmpStart=p;
+  const readBmp=()=>{
+    const r=take(enc.bmp==='hex'?16:8); if(!r) return null;
+    if(enc.bmp==='bin') return r;
+    const s=chars(r,enc); return isHex(s)?fromHex(s):null;
+  };
+  let bm=readBmp(); if(!bm) return null;
+  if(bm[0]&0x80){const s=readBmp();if(!s)return null;bm=bm.concat(s);}
+  const present=[]; bm.forEach((x,i)=>{for(let k=0;k<8;k++)if(x&(0x80>>k))present.push(i*8+k+1);});
+  const des=present.filter(d=>d!==1); if(!des.length) return null;
+  const bmpRaw=b.slice(bmpStart,p);
+  let cut=false; const absent=[]; const optional=de=>specs[de][0]==='ans'&&specs[de][2];
+  for(const de of des){
+    if(cut){warnings.push(`DE${de}: missing, the message ended early`);absent.push(de);continue;}
+    const spec=specs[de]; const [type,max,pre,name,sens]=spec; const at=p; let len=max;
+    if(pre){
+      const lr=take(enc.num==='bcd'?Math.ceil(pre/2):pre);
+      const ls=lr&&(enc.num==='bcd'?toHex(lr):chars(lr,enc));
+      if(!ls||!/^\d+$/.test(ls)){errors.push(`DE${de}: bad length prefix`);break;}
+      len=+ls;
+      if(len>max){errors.push(`DE${de}: length ${len} is over the maximum ${max}`);break;}
+    }
+    let size=len;
+    if(packed(type,enc)) size=Math.ceil(len/2);
+    else if(type==='x'&&enc.num==='bcd') size=1+(len-1)/2;
+    else if(type==='b') size=enc.binHex?len*2:len;
+    let body=take(size);
+    if(!body){
+      const have=b.slice(p);
+      if(have.length+(de===des[des.length-1]?1:0)&&type==='ans'&&enc.num==='ascii'&&des.slice(des.indexOf(de)+1).every(optional)){
+        cut=true;
+        body=have;p=b.length;warnings.push(`DE${de}: ${size-have.length} characters missing at the end of the message (trailing spaces lost in copying?)`);
+      }else{errors.push(`DE${de}: message ends inside this field`);break;}
+    }
+    const missing=cut?size-body.length:0;
+    let text;
+    if(type==='b'){text=enc.binHex?chars(body,enc):toHex(body);if(enc.binHex&&!isHex(text))errors.push(`DE${de}: not hexadecimal`);}
+    else if(packed(type,enc)){const h=toHex(body);text=len%2?(h[0]==='0'&&type==='n'?h.slice(1):type==='z'&&/[F0]$/.test(h)?h.slice(0,-1):h.slice(1)):h;}
+    else if(type==='x'&&enc.num==='bcd') text=chars(body.slice(0,1),enc)+toHex(body.slice(1));
+    else text=chars(body,enc);
+    if(type==='n'&&!/^\d*$/.test(text)&&!(pre&&/^\d* *$/.test(text))) errors.push(`DE${de}: not numeric`);
+    if(type==='x'&&!/^[CDcd+\- 0]\d+$/.test(text)) errors.push(`DE${de}: bad signed amount`);
+    if(type==='z'&&!/^[\d=DF;?]*$/.test(text)) errors.push(`DE${de}: not track data`);
+    fields.push({id:'DE'+de,de,name,spec,raw:b.slice(at,p),body,text,missing,notes:[],sensitive:sens});
+  }
+  return {mti,absent,mtiRaw,bmpRaw,bitmap:toHex(bm),fields,errors,warnings,left:b.length-p,end:p,enc,dialect,start,v93};
+}
+
+const ENCS=[{num:'ascii',bmp:'hex',binHex:true},{num:'ascii',bmp:'hex',binHex:false},{num:'ascii',bmp:'bin',binHex:false},{num:'ascii',bmp:'bin',binHex:true},
+  {num:'bcd',bmp:'bin',binHex:false},{num:'ebcdic',bmp:'bin',binHex:false},{num:'ebcdic',bmp:'hex',binHex:true}];
+// known = {start,enc,dialect} skips detection
+function parseIso(payload,known){
+  const s=String.fromCharCode(...payload.slice(0,16));
+  const heads=[];
+  if(/^ISO\d{9}/.test(s)) heads.push([12,'BASE24 header']);
+  if(payload[0]===0x60||payload[0]===0x68) heads.push([5,'TPDU header']);
+  if(/^60\d{8}/.test(s)) heads.push([10,'TPDU header (text)']);
+  heads.push([0,'']);
+  if(known) heads.splice(0,heads.length,[known.start,(heads.find(h=>h[0]===known.start)||[0,'Custom header'])[1]]);
+  let best=null;
+  const attempt=(h,label,guess)=>ENCS.forEach((enc,k)=>['standard','BASE24'].forEach(dia=>{
+    if(known&&(enc!==known.enc||dia!==known.dialect)) return;
+    const r=decodeIso(payload,h,enc,dia); if(!r) return;
+    const b24=label==='BASE24 header';
+    const junk=payload.slice(r.end).some(x=>x!==0x20&&x!==0x0D&&x!==0x0A);
+    r.score=r.errors.length*100+(junk?50:0)+r.warnings.length*10+(b24!==(dia==='BASE24')?2:0)+k/10;
+    if(guess&&(r.errors.length||r.left||r.warnings.length||r.fields.length<3)) return;
+    r.headerLabel=label; if(!best||r.score<best.score) best=r;
+  }));
+  heads.forEach(([h,l])=>attempt(h,l,false));
+  if(!known&&(!best||best.score>=50)) for(let h=1;h<=46&&h<payload.length-12;h++) if((payload[h]&0x0F)<=2||payload[h]<0x29) attempt(h,`Unknown ${h}-byte header`,true);
+  if(!best||best.fields.length<2&&!known) return null;
+  const r=best, F=Object.fromEntries(r.fields.map(f=>[f.de,f]));
+  if(r.left&&payload.slice(r.end).every(b=>b===0x20||b===0x0D||b===0x0A)) r.warnings.push(`${r.left} blank characters after the last field`);
+  else if(r.left) r.errors.push(`${r.left} bytes left over after the last field`);
+  let emv=null, statement=null;
+  const cur=F[49]&&F[49].text;
+  r.fields.forEach(f=>{
+    const n=x=>x&&f.notes.push(x), t=f.text;
+    switch(f.de){
+      case 2:if(!luhn(t.trim()))n('Fails Luhn check: test, masked or altered number');break;
+      case 3:n(`${TXN[t.slice(0,2)]||'Type '+t.slice(0,2)}, from ${ACCT[t.slice(2,4)]||t.slice(2,4)}, to ${ACCT[t.slice(4,6)]||t.slice(4,6)}`);break;
+      case 4:n(money(t,cur));break;
+      case 5:n(money(t,F[50]&&F[50].text));break;
+      case 6:n(money(t,F[51]&&F[51].text));break;
+      case 7:n(t.replace(/(..)(..)(..)(..)(..)/,'month $1, day $2, $3:$4:$5 (normally GMT)'));break;
+      case 12:n(r.v93?t.replace(/(..)(..)(..)(..)(..)(..)/,'20$1-$2-$3 $4:$5:$6'):t.replace(/(..)(..)(..)/,'$1:$2:$3'));break;
+      case 14:n(t.replace(/(..)(..)/,'20$1-$2'));break;
+      case 18:n(MCC[t]);break;
+      case 19:case 20:case 21:n(COUNTRY[t]);break;
+      case 22:if(!r.v93)n(ENTRY[t.slice(0,2)]);break;
+      case 35:case 36:case 45:trackNotes(t).forEach(n);break;
+      case 39:n(r.v93?(t[0]==='0'?'Approved':t[0]==='1'?'Denied':t[0]==='2'?'Denied, pick up card':t[0]==='4'?'Reversal accepted':null):RESP[t]||'Unknown code');break;
+      case 44:if(r.dialect==='BASE24')b24Balances(t,cur).forEach(n);break;
+      case 48:tagged(t).forEach(n);break;
+      case 49:case 50:case 51:n((CURRENCY[t]||[])[0]);break;
+      case 52:n('Encrypted; needs the PIN key to decode');break;
+      case 54:if(r.dialect==='BASE24')b24Balances(t,cur).forEach(n);
+        for(const m of t.matchAll(/(\d\d)(\d\d)(\d{3})([CD+-])(\d{12})/g))n(`${({'01':'Ledger balance','02':'Available balance','40':'Cashback'})[m[2]]||'Amount type '+m[2]}: ${'D-'.includes(m[4])&&+m[5]?'-':''}${money(m[5],m[3])}`);break;
+      case 55:emv=findEmv(f.body)||(isHex(t)?parseTlv(fromHex(t)):null);if(emv)n(`${emv.length} tags, see EMV table`);break;
+      case 70:n(NETMGT[t]);break;
+      case 125:statement=miniStatement(t,cur);if(statement)n(`Mini-statement: ${statement.count} entries, see table`);break;
+      case 90:n(`Original MTI ${t.slice(0,4)}, STAN ${t.slice(4,10)}, sent ${t.slice(10,20)}`);break;
+      case 95:n('Actual amount '+money(t.slice(0,12),cur));break;
+    }
+  });
+  const m=r.mti, type=`${M_CLASS[m[1]]} ${M_FUNC[m[2]]}${M_ORIG[m[3]]}`;
+  const sum=[type];
+  if(F[3]) sum.push(TXN[F[3].text.slice(0,2)]||`Processing code ${F[3].text}`);
+  if(F[4]&&+F[4].text) sum.push(money(F[4].text,cur));
+  if(F[70]) sum.push(NETMGT[F[70].text]||`Code ${F[70].text}`);
+  if(F[39]) sum.push(F[39].notes[0]||F[39].text);
+  const enc={ascii:'ASCII',bcd:'BCD',ebcdic:'EBCDIC'}[r.enc.num]+', '+(r.enc.bmp==='hex'?'hex':'binary')+' bitmap';
+  return {protocol:'ISO 8583',type,code:m,dir:'',summary:sum.join(' · '),emv,statement,
+    format:`${r.v93?(m[0]==='2'?'2003 (read with 1993 layout)':'1993'):'1987'}, ${enc}${r.dialect==='BASE24'?', BASE24 fields':''}`,
+    headerRaw:payload.slice(0,r.start),headerLabel:r.headerLabel,mtiRaw:r.mtiRaw,bmpRaw:r.bmpRaw,bitmap:r.bitmap,enc:r.enc,dialect:r.dialect,absent:r.absent,
+    tail:payload.slice(r.end),fields:r.fields,warnings:[...r.errors,...r.warnings],bad:r.errors.length>0,hasMac:!!(F[64]||F[128])};
+}
+// BASE24 ATM balance layout: 1 usage digit, 12-digit ledger balance, 12-digit available balance
+function b24Balances(t,cur){
+  const m=/^(\d)(\d{12})(\d{12})$/.exec(t);
+  return m?[`Ledger balance: ${money(m[2],cur)}`,`Available balance: ${money(m[3],cur)}`]:[];
+}
+// Private data as tag(3) length(3) value; only decoded when the whole field fits that layout
+function tagged(t){
+  const out=[]; let i=0;
+  while(i<t.length){
+    const m=/^(\d{3})(\d{3})/.exec(t.slice(i)); if(!m||!+m[2]||i+6+ +m[2]>t.length) return [];
+    out.push(`Tag ${m[1]}: ${t.slice(i+6,i+6+ +m[2])}`); i+=6+ +m[2];
+  }
+  return out;
+}
+// count(2) then 47-character entries: filler(4) DR/CR(2) description(13) sign(1) amount(12) D/C(1) date(8) time(6)
+function miniStatement(t,cur){
+  const count=+t.slice(0,2), rows=[...t.slice(2).matchAll(/(\d{4})(DR|CR)(.{13})([+-])(\d{12})([DC])(\d{8})(\d{6})/gy)];
+  if(!count||!rows.length) return null;
+  return {count,rows:rows.map(m=>({type:m[2]==='DR'?'Debit':'Credit',description:m[3].trim(),amount:(m[4]==='-'?'-':'')+money(m[5],cur),
+    date:m[7].replace(/(....)(..)(..)/,'$1-$2-$3')}))};
+}
+function encodeIsoField(spec,text,enc,de){
+  const [type,max,pre]=spec, D=`DE${de}`; let len,body;
+  if(type==='b'){
+    if(!isHex(text)) throw new Error(`${D} must be hexadecimal`);
+    len=text.length/2; body=enc.binHex?unchars(text.toUpperCase(),enc):fromHex(text);
+  }else if(packed(type,enc)){
+    if(!(type==='n'?/^\d*$/:/^[\dDF=]*$/).test(text)) throw new Error(`${D} must be numeric`);
+    len=text.length; const h=text.replace(/=/g,'D'); body=fromHex(len%2?(type==='z'?h+'F':'0'+h):h);
+  }else{
+    if(type==='n'&&!/^\d* *$/.test(text)) throw new Error(`${D} must be numeric`);
+    const c=unchars(text,enc); len=c.length;
+    body=type==='x'&&enc.num==='bcd'?[...c.slice(0,1),...fromHex(text.slice(1))]:c;
+  }
+  if(!pre&&len!==max) throw new Error(`${D} must be exactly ${max} long (now ${len})`);
+  if(len>max) throw new Error(`${D} is over its maximum length ${max}`);
+  if(!pre) return body;
+  const L=String(len).padStart(pre,'0');
+  return [...(enc.num==='bcd'?fromHex(L.length%2?'0'+L:L):unchars(L,enc)),...body];
+}
+function buildIso(mti,des,enc=ENCS[0],dialect='standard',header=''){
+  const specs=SPECS[(mti[0]==='0'?'87':'93')+dialect];
+  const ids=Object.keys(des).map(Number).sort((a,b)=>a-b), bm=Array(ids.some(d=>d>64)?16:8).fill(0);
+  if(bm.length===16) bm[0]|=0x80;
+  ids.forEach(d=>{bm[(d-1)>>3]|=0x80>>((d-1)&7);});
+  return [...unshow(header),...(enc.num==='bcd'?fromHex(mti):unchars(mti,enc)),...(enc.bmp==='bin'?bm:unchars(toHex(bm),enc)),
+    ...ids.flatMap(d=>encodeIsoField(specs[d],des[d],enc,d))];
+}
+
+// ----- Framing, input and rebuild -----
+const FRAMES=[
+  {label:'2-byte length',size:2,read:b=>b[0]*256+b[1],write:n=>[(n>>8)&255,n&255]},
+  {label:'4-digit length',size:4,read:b=>{const s=String.fromCharCode(...b.slice(0,4));return /^\d{4}$/.test(s)?+s:-1;},write:n=>[...String(n).padStart(4,'0')].map(c=>c.charCodeAt(0))}];
+function parsePayload(p){return parseNdc(p)||parseIso(p);}
+function parseBytes(bytes){
+  let fallback=null;
+  for(const fr of FRAMES) for(const incl of [false,true]){
+    const out=[]; let p=0;
+    while(p<bytes.length){
+      const n=fr.read(bytes.slice(p)), len=incl?n-fr.size:n;
+      if(!(len>=4)||p+fr.size+len>bytes.length) break;
+      const m=parsePayload(bytes.slice(p+fr.size,p+fr.size+len));
+      if(!m) break;
+      out.push({...m,frame:{...fr,incl},bytes:bytes.slice(p,p+fr.size+len)}); p+=fr.size+len;
+    }
+    if(p===bytes.length&&out.length){if(out.every(m=>!m.bad))return out;fallback=fallback||out;}
+  }
+  const plain=parsePayload(bytes);
+  if(plain&&!plain.bad) return [{...plain,frame:null,bytes}];
+  // Length prefix that disagrees with the capture (partial or edited packet)
+  const n=bytes.slice(2), m=bytes.length>6&&parsePayload(n);
+  if(m&&!m.bad){m.warnings.push(`Length prefix says ${bytes[0]*256+bytes[1]} bytes but ${n.length} were captured`);return [{...m,frame:{...FRAMES[0],incl:false},bytes}];}
+  return fallback||(plain?[{...plain,frame:null,bytes}]:null);
+}
+function stripTcpIp(b){
+  if(b.length>54&&b[12]===8&&b[13]===0&&b[14]>>4===4&&b[23]===6){
+    const ip=14+(b[14]&15)*4, end=14+b[16]*256+b[17];
+    return b.slice(ip+(b[ip+12]>>4)*4,end);
+  }
+  return b;
+}
+function readDump(text){
+  const dumps=[]; let rows=null;
+  for(const line of text.split(/\r?\n/)){
+    const m=/^\s*(?:0x)?([0-9A-Fa-f]{3,8})(?::\s*|\s+)([0-9A-Fa-f]{2}(?:\s.*)?)$/.exec(line);
+    if(!m) continue;
+    // Three or more spaces separate the hex column from the ASCII column.
+    const toks=m[2].split(/\s{3,}/)[0].trim().split(/\s+/), vals=[];
+    for(const t of toks){if(vals.length===16||!/^[0-9A-Fa-f]{2}$/.test(t))break;vals.push(parseInt(t,16));}
+    const off=parseInt(m[1],16);
+    if(!rows||off===0){rows=[];dumps.push(rows);}
+    rows.push({off,vals});
+  }
+  return dumps.map(rs=>rs.flatMap((r,i)=>{
+    const next=rs[i+1]; return next&&next.off>r.off?r.vals.slice(0,next.off-r.off):r.vals;
+  }));
+}
+const unescapeText=s=>unshow(s.replace(/<(FS|GS|RS|SO|SI|FF|LF|CR|ESC)>/gi,(_,n)=>'\\x'+({FS:'1C',GS:'1D',RS:'1E',SO:'0E',SI:'0F',FF:'0C',LF:'0A',CR:'0D',ESC:'1B'})[n.toUpperCase()])
+  .replace(/[\u2400-\u241F]/g,c=>'\\x'+hx(c.charCodeAt(0)-0x2400)));
+function parseText(line){
+  const tries=[], compact=line.replace(/[\s:]/g,''), arr=line.match(/0x[0-9A-Fa-f]{2}/g);
+  try{tries.push(unescapeText(line.trimStart()));}catch(e){/* not single-byte text */}
+  if(isHex(compact)) tries.push(fromHex(compact));
+  if(arr&&arr.length>8) tries.push(arr.map(x=>parseInt(x,16)));
+  const py=/^\s*\w+\s*=\s*b"(.*)"\s*$/s.exec(line); if(py) tries.push(unshow(py[1]));
+  const res=tries.map(b=>parseBytes(stripTcpIp(b))).filter(Boolean);
+  // BCD hex can also pass as ASCII text, so a reading without warnings wins.
+  return res.find(r=>r.every(m=>!m.bad&&!m.warnings.length))||res.find(r=>r.every(m=>!m.bad))||res[0]||null;
+}
+function parseInput(text){
+  const re=/(TCP:\w+\s+\d+\s+bytes\s+(?:to|from)\s+[^\s]+)/i, parts=text.split(re), blocks=[], messages=[], failed=[];
+  if(parts.length>1) for(let i=1;i<parts.length;i+=2) blocks.push({header:parts[i],body:parts[i+1]||''});
+  else blocks.push({header:'',body:text});
+  for(const {header,body} of blocks){
+    let label='', section='', main='';
+    const h=/TCP:(\w+)\s+(\d+)\s+bytes\s+(?:to|from)\s+(\S+)/i.exec(header);
+    const add=(ms,src)=>ms?ms.forEach(m=>messages.push({...m,header,label,captured:h?h[1]:'',peer:h?h[3]:''})):failed.push(src.trim().slice(0,60));
+    const dumps=readDump(body);
+    if(dumps.length){dumps.forEach(d=>{const b=h&&dumps.length===1&&d.length>+h[2]&&d.length- +h[2]<16?d.slice(0,+h[2]):d;add(parseBytes(stripTcpIp(b)),toHex(b));});continue;}
+    const t=body.replace(/^[\r\n]+|[\r\n]+$/g,''); if(!t.trim()) continue;
+    const lines=t.split(/\r?\n/).filter(l=>l.trim());
+    const whole=parseText(t);
+    if(whole&&(lines.length===1||whole.every(m=>!m.bad))) add(whole,t);
+    else lines.forEach(l=>{
+      // Headings such as "Balance inquiry" or "Response:" become the label of the messages below them.
+      const ms=looksLikeMessage(l)&&parseText(l);
+      if(ms||looksLikeMessage(l)){add(ms,l);return;}
+      const c=l.trim().replace(/\s*:\s*$/,'');
+      if(/parser/i.test(c)) return;
+      if(/^(request|response|reply)$/i.test(c)) label=[section,c].filter(Boolean).join(' / ');
+      else{const h=c.replace(/\s+/g,' ').slice(0,80);if(/^\d+\s*[-.)]/.test(h)){main=h;section=h;}else section=[main,h].filter(Boolean).join(' / ');label=section;}
+    });
+  }
+  pairMessages(messages);
+  return {messages,failed};
+}
+const looksLikeMessage=l=>/^\s*(ISO\d|60\d{8}|[012][1-8][0-5][0-5][0-9A-Fa-f]{16})/.test(l)||/<FS>|\\x1C|\u241C|\x1C/i.test(l)||/^[\s0-9A-Fa-f:]{16,}$/.test(l)||/0x[0-9A-Fa-f]{2},/.test(l);
+// Link each ISO 8583 response to the latest unanswered request with the same class, STAN and transmission time.
+function pairMessages(ms){
+  const open=[], val=(m,de)=>(m.fields.find(f=>f.de===de)||{}).text;
+  ms.forEach((m,i)=>{
+    if(m.protocol!=='ISO 8583'||m.pair!==undefined||!val(m,11)) return;
+    const key=[m.code.slice(0,2),val(m,11),val(m,7)].join();
+    if('024'.includes(m.code[2])) open.push({key,i});
+    else for(let k=open.length-1;k>=0;k--) if(open[k].key===key){
+      const q=ms[open[k].i]; m.pair=open[k].i; q.pair=i; open.splice(k,1);
+      const diff=[2,3,4,37,41,49,102].filter(d=>val(q,d)!==undefined&&val(m,d)!==undefined&&val(q,d).trim()!==val(m,d).trim());
+      if(diff.length) m.warnings.push('Differs from its request in '+diff.map(d=>'DE'+d).join(', '));
+      break;
+    }
+  });
+}
+// edits: { fieldIndex: newText }. With no edits the result is byte-identical to the input.
+function rebuild(msg,edits={}){
+  if(!Object.keys(edits).length) return msg.bytes.slice();
+  let p;
+  if(msg.protocol==='NDC'){
+    p=[];
+    msg.fields.forEach((f,i)=>{
+      const b=edits[i]!==undefined?unshow(edits[i]):f.raw;
+      if(b.includes(FS)) throw new Error(`${f.id} cannot contain the FS separator (\\x1C)`);
+      if(i)p.push(FS); p.push(...b);
+    });
+  }else p=[...msg.headerRaw,...msg.mtiRaw,...msg.bmpRaw,...msg.fields.flatMap((f,i)=>edits[i]!==undefined?encodeIsoField(f.spec,edits[i],msg.enc,f.de):f.missing?[...f.raw,...Array(f.missing).fill(0x20)]:f.raw),...msg.tail];
+  return msg.frame?[...msg.frame.write(p.length+(msg.frame.incl?msg.frame.size:0)),...p]:p;
+}
+function exportView(msg,masked){
+  const val=(t,s)=>masked?maskText(t,s):t, hide=s=>masked&&s;
+  return {protocol:msg.protocol,code:msg.code,type:msg.type,summary:msg.summary,format:msg.format,direction:msg.dir||undefined,peer:msg.peer||undefined,
+    bytes:msg.bytes.length,bitmap:msg.bitmap,warnings:msg.warnings,
+    fields:msg.fields.map(f=>({id:f.id,name:f.name,value:val(f.text,f.sensitive),notes:hide(f.sensitive)?[]:f.notes,hex:hide(f.sensitive)?undefined:toHex(f.raw)})),
+    label:msg.label||undefined,statement:masked?undefined:msg.statement||undefined,
+    emv:msg.emv?msg.emv.map(t=>({tag:t.tag,name:t.name,value:val(t.val,t.sensitive),decoded:hide(t.sensitive)?undefined:t.decoded||undefined})):undefined};
+}
+
+// ----- Made-up examples. The card number fails the Luhn check and the expiry month is 00, so neither can be real. -----
+const EX_PAN='9999990000000001', EX_ACCT='0000TESTACCT0001';
+const EX_EMV='9F02060000000100009F03060000000000009F1A0208189505800004000'+'09A030000009C01019F3704112233449F2701809F360200019F26081122334455667788820238009F34030203005F340100'+'8407A00000000310105F2A020818';
+const exBase=(pc,amt,extra={})=>({2:EX_PAN,3:pc,4:amt,7:'0115090000',11:'000123',12:'120000',13:'0115',14:'0000',18:'6011',22:'051',25:'02',32:'12345678901',
+  35:EX_PAN+'=00002010000000000',37:'000000000123',41:'ATM00001',42:'TESTMERCHANT001',43:'TEST BANK              TEST CITY      XX'.padEnd(40),49:'818',52:'1122334455667788',...extra});
+const t2s=b=>show(b);
+const exResp=(pc,amt,extra)=>{const b=exBase(pc,amt,extra);[14,18,22,25,35,42,43,52].forEach(k=>delete b[k]);return b;};
+const ndcReq=(op,amt,extra='')=>`11<FS>001<FS><FS>12345678<FS>1:<FS>;${EX_PAN}=00002010000000000?<FS><FS>${op}<FS>${amt}<FS>1122334455667788<FS>${extra}<FS><FS><FS>2012310000000000000000000000<FS>5CAM0000${EX_EMV}`;
+const EXAMPLES={
+  'ISO 8583':{
+    'Cash withdrawal request (0200)':()=>t2s(buildIso('0200',exBase('011000','000000010000',{55:EX_EMV,102:EX_ACCT}))),
+    'Cash withdrawal response (0210)':()=>t2s(buildIso('0210',exResp('011000','000000010000',{38:'A12345',39:'00',54:'1002818C000000483000'}))),
+    'Declined, insufficient funds (0210)':()=>t2s(buildIso('0210',exResp('011000','000000010000',{39:'51'}))),
+    'Balance inquiry (0200)':()=>t2s(buildIso('0200',exBase('311000','000000000000'))),
+    'Mini-statement (0200)':()=>t2s(buildIso('0200',exBase('381000','000000000000'))),
+    'Account transfer (0200)':()=>t2s(buildIso('0200',exBase('401020','000000050000',{102:EX_ACCT,103:'0000TESTACCT0002'}))),
+    'Deposit (0200)':()=>t2s(buildIso('0200',exBase('210010','000000100000',{102:EX_ACCT}))),
+    'Bill payment (0200)':()=>t2s(buildIso('0200',exBase('501000','000000025000',{48:'BILLER=0001;REF=123456'}))),
+    'Purchase (0100)':()=>t2s(buildIso('0100',exBase('000000','000000009950',{18:'5411'}))),
+    'PIN change (0200)':()=>t2s(buildIso('0200',exBase('920000','000000000000',{48:'NEWPIN=8877665544332211'}))),
+    'Reversal advice (0420)':()=>t2s(buildIso('0420',exResp('011000','000000010000',{39:'68',90:'0200'+'000123'+'0115090000'+'12345678901'+'00000000000',95:'0'.repeat(42)}))),
+    'Sign-on (0800)':()=>t2s(buildIso('0800',{7:'0115090000',11:'000001',70:'001'})),
+    'Echo test (0800)':()=>t2s(buildIso('0800',{7:'0115090000',11:'000002',70:'301'})),
+    'BASE24 withdrawal (ISO header)':()=>t2s(buildIso('0200',{2:EX_PAN,3:'011000',4:'000000010000',7:'0115090000',11:'000123',12:'120000',13:'0115',18:'6011',32:'12345678901',37:'0123        ',41:'TESTATM         ',43:'TEST BANK             TEST CITY       XX',49:'818',102:EX_ACCT+' '.repeat(12)},ENCS[0],'BASE24','ISO005000077')),
+    'BCD with TPDU (hex)':()=>{const p=[0x60,0,1,0,0,...buildIso('0200',exBase('011000','000000010000',{55:show(fromHex(EX_EMV))}),ENCS[4])];return toHex([...FRAMES[0].write(p.length),...p]);},
+    'EBCDIC (hex)':()=>toHex(buildIso('0200',exBase('011000','000000010000'),ENCS[5]))
+  },
+  'NDC':{
+    'Transaction request (11)':()=>ndcReq('TESTCODE','000000010000'),
+    'Transaction reply, dispense (4)':()=>'4<FS>001<FS>12345678<FS>133<FS>01020000<FS>01242050<FS>:03TEST RECEIPT',
+    'Solicited status, ready (22)':()=>'22<FS>001<FS><FS>9',
+    'Solicited status, device fault (22)':()=>'22<FS>001<FS><FS>8<FS>E10000000000<FS>00000<FS>00<FS>12111',
+    'Unsolicited status, printer (12)':()=>'12<FS>001<FS><FS>G2<FS>2000<FS>00<FS>2111',
+    'Go in service (1)':()=>'10<FS>001<FS><FS>1',
+    'Send supply counters (1)':()=>'10<FS>001<FS><FS>4',
+    'State table load (3)':()=>'30<FS>001<FS><FS>12<FS>000A001011008004002002001104',
+    'EMV configuration (8)':()=>'80<FS>001<FS><FS>4'
+  }
+};
+// ----- Building ISO 8583 messages -----
+// draft = {mti, fields:[{de,value}], enc, dialect, header, frame, rawEmv}
+// DE55 is always held as hex in a draft; rawEmv says whether it is sent as raw bytes or as hex text.
+const ENC_NAMES=['ASCII, hex bitmap','ASCII, hex bitmap, raw PIN/MAC bytes','ASCII, binary bitmap','ASCII, binary bitmap, hex PIN/MAC','BCD, binary bitmap','EBCDIC, binary bitmap','EBCDIC, hex bitmap'];
+const specFor=(mti,dialect,de)=>SPECS[(mti[0]==='0'?'87':'93')+dialect][de];
+const canBuild=de=>de>=2&&de<=128&&de!==65;
+function specText([type,max,pre]){
+  const unit=type==='b'?'bytes in hex':type==='n'?'digits':type==='z'?'track characters':type==='x'?'characters: C or D, then digits':'characters';
+  return `${pre?'Up to':'Exactly'} ${max} ${unit}`;
+}
+function draftFrom(m){
+  let rawEmv=m.enc.bmp==='bin';
+  const fields=m.fields.filter(f=>canBuild(f.de)).map(f=>{
+    const e=m.edits&&m.edits[m.fields.indexOf(f)]; let value=e!==undefined?e:f.text+' '.repeat(f.missing||0);
+    if(f.de===55){
+      if(/^[0-9A-Fa-f]*$/.test(value)) rawEmv=false;
+      else{rawEmv=true;value=toHex(e!==undefined?unchars(e,m.enc):f.body);}
+    }
+    return {de:f.de,value};
+  });
+  // Fields named in the bitmap but cut off the end stay in the copy, empty.
+  m.absent.filter(canBuild).forEach(de=>fields.push({de,value:''}));
+  return {mti:m.code,fields,enc:m.enc,dialect:m.dialect,header:show(m.headerRaw),frame:m.frame,rawEmv};
+}
+function stampDraft(d,now=new Date(),trace=String(Math.floor(Math.random()*999999)+1)){
+  const p=n=>String(n).padStart(2,'0'), local=p(now.getMonth()+1)+p(now.getDate()), time=p(now.getHours())+p(now.getMinutes())+p(now.getSeconds());
+  const v={7:p(now.getUTCMonth()+1)+p(now.getUTCDate())+p(now.getUTCHours())+p(now.getUTCMinutes())+p(now.getUTCSeconds()),11:trace.padStart(6,'0'),
+    12:d.mti[0]==='0'?time:p(now.getFullYear()%100)+local+time};
+  if(d.mti[0]==='0') v[13]=local;
+  d.fields.forEach(f=>{if(v[f.de]) f.value=v[f.de];});
+}
+// Returns {errors:{de|mti|header|message: text}, padded:{de: value sent}, msg}; msg is null while there are errors.
+function composeIso(d){
+  const errors={}, padded={}, des={};
+  if(!/^[012][1-8][0-5][0-5]$/.test(d.mti)) return {errors:{mti:'Use four digits, such as 0200'},padded,msg:null};
+  d.fields.forEach(({de,value})=>{
+    const spec=specFor(d.mti,d.dialect,de), [type,max,pre]=spec; let v=value;
+    if(!pre&&!v){errors[de]='Needs a value';return;}
+    if(!pre&&type==='n'&&/^\d+$/.test(v)&&v.length<max) padded[de]=v=v.padStart(max,'0');
+    if(de===55&&d.rawEmv){if(v&&!isHex(v)){errors[de]='Must be hexadecimal';return;}v=fromHex(v).map(b=>'\\x'+hx(b)).join('');}
+    try{
+      if(!pre&&type==='ans'){const n=unchars(v,d.enc).length;if(n<max)padded[de]=v+=' '.repeat(max-n);}
+      if(type==='x'&&!/^[CD]\d+$/.test(v)) throw new Error('Must be C or D, then digits');
+      encodeIsoField(spec,v,d.enc,de); des[de]=v;
+    }catch(e){errors[de]=e.message.replace(/^DE\d+ /,'').replace(/^./,c=>c.toUpperCase());}
+  });
+  let head=[]; try{head=unshow(d.header);}catch(e){errors.header=e.message;}
+  if(!d.fields.length) errors.message='Add at least one field';
+  if(Object.keys(errors).length) return {errors,padded,msg:null};
+  const body=[...head,...buildIso(d.mti,des,d.enc,d.dialect)], n=body.length+(d.frame&&d.frame.incl?d.frame.size:0);
+  if(d.frame&&n>(d.frame.size===4?9999:65535)) return {errors:{message:'Too long for this length prefix'},padded,msg:null};
+  const msg=parseIso(body,{start:head.length,enc:d.enc,dialect:d.dialect});
+  if(!msg||msg.bad) return {errors:{message:msg?msg.warnings[0]:'Could not read the message back'},padded,msg:null};
+  return {errors,padded,msg:{...msg,frame:d.frame||null,bytes:d.frame?[...d.frame.write(n),...body]:body}};
+}
+
+// ----- Live streams and pcap (shared with live/bridge.js) -----
+// Splits a TCP byte stream into messages. feed() emits complete framed messages; flush() releases whatever is left.
+class StreamAssembler{
+  constructor(emit){this.emit=emit;this.buf=[];}
+  feed(bytes){
+    for(const b of bytes) this.buf.push(b);
+    for(;;){
+      const n=this.next(); if(!n) break;
+      this.emit(this.buf.splice(0,n));
+    }
+    if(this.buf.length>1<<20) this.flush();
+  }
+  next(){
+    for(const fr of FRAMES) for(const incl of [false,true]){
+      if(this.buf.length<fr.size) continue;
+      const n=fr.read(this.buf), total=incl?n:n+fr.size;
+      if(total-fr.size<4||total>this.buf.length) continue;
+      const m=parsePayload(this.buf.slice(fr.size,total));
+      if(m&&!m.bad) return total;
+    }
+    return 0;
+  }
+  flush(){if(this.buf.length)this.emit(this.buf.splice(0));}
+}
+// Incremental reader for classic pcap (Ethernet, raw IP and loopback; IPv4 and IPv6 TCP).
+class PcapReader{
+  constructor(){this.buf=new Uint8Array(0);this.head=null;this.seen=new Map();}
+  static matches(b){return b.length>=4&&['D4C3B2A1','A1B2C3D4','4D3CB2A1','A1B23C4D'].includes(toHex(b.slice(0,4)));}
+  push(chunk){
+    const j=new Uint8Array(this.buf.length+chunk.length); j.set(this.buf); j.set(chunk,this.buf.length);
+    const v=new DataView(j.buffer), out=[]; let p=0;
+    if(!this.head){
+      if(j.length<24){this.buf=j;return out;}
+      if(!PcapReader.matches(j)) throw new Error('Not a classic pcap file');
+      const le=j[0]===0xD4||j[0]===0x4D; this.head={le,nano:j[0]===0x4D||j[3]===0x4D,link:v.getUint32(20,le)&0xFFFF}; p=24;
+    }
+    const {le,nano,link}=this.head;
+    while(p+16<=j.length){
+      const len=v.getUint32(p+8,le); if(len>1<<24) throw new Error('Corrupt pcap record');
+      if(p+16+len>j.length) break;
+      const time=v.getUint32(p,le)*1000+v.getUint32(p+4,le)/(nano?1e6:1e3), t=this.tcp(j.subarray(p+16,p+16+len),link);
+      if(t) out.push({time,...t});
+      p+=16+len;
+    }
+    this.buf=j.slice(p); return out;
+  }
+  tcp(b,link){
+    let o=0;
+    if(link===1){o=14;let type=b[12]<<8|b[13];while(type===0x8100){type=b[o+2]<<8|b[o+3];o+=4;}if(type!==0x0800&&type!==0x86DD)return null;}
+    else if(link===0||link===108) o=4;
+    else if(link!==101&&link!==12&&link!==228) return null;
+    let src,dst,t,end;
+    if(b[o]>>4===4){if(b[o+9]!==6)return null;src=b.slice(o+12,o+16).join('.');dst=b.slice(o+16,o+20).join('.');t=o+(b[o]&15)*4;end=o+(b[o+2]<<8|b[o+3])||b.length;}
+    else if(b[o]>>4===6){if(b[o+6]!==6)return null;const ip=i=>'['+(toHex(b.slice(i,i+16)).match(/.{4}/g)||[]).join(':').toLowerCase()+']';src=ip(o+8);dst=ip(o+24);t=o+40;end=t+(b[o+4]<<8|b[o+5]);}
+    else return null;
+    const data=b.slice(t+(b[t+12]>>4)*4,Math.min(end,b.length)); if(!data.length) return null;
+    const from=`${src}:${b[t]<<8|b[t+1]}`, to=`${dst}:${b[t+2]<<8|b[t+3]}`, flow=from+' → '+to;
+    // A repeat of the same sequence number with the same data is a retransmission.
+    const sig=toHex(b.slice(t+4,t+8))+toHex(data), old=this.seen.get(flow)||[];
+    if(old.includes(sig)) return null;
+    old.push(sig); if(old.length>16) old.shift(); this.seen.set(flow,old);
+    return {flow,data};
+  }
+}
+function readPcapFile(bytes){
+  const out=[], flows=new Map();
+  for(const p of new PcapReader().push(bytes)){
+    if(!flows.has(p.flow)){const f={};f.a=new StreamAssembler(b=>out.push({time:f.time,peer:p.flow,bytes:b}));flows.set(p.flow,f);}
+    const f=flows.get(p.flow); f.time=p.time; f.a.feed(p.data);
+  }
+  flows.forEach(f=>f.a.flush());
+  return out.sort((a,b)=>a.time-b.time);
+}
+// ===== END CORE =====
+// ===== UI =====
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+let msgs=[], sel=-1, tab='fields', fmt='raw', masked=true, failed=[], editing=-1, rebuilt='', draft=null, building=false;
+const shown=(t,kind)=>masked?maskText(t,kind):t;
+const val=(m,d)=>(m.fields.find(f=>f.de===d)||{}).text;
+const nEdits=m=>Object.keys(m.edits).length;
+const isResp=m=>m.protocol==='NDC'?m.dir.startsWith('Host'):/[135]/.test(m.code[2]);
+
+// What the list and header need to know about a message, worked out once.
+function describe(m){
+  const cur=val(m,49), amt=val(m,4), rc=val(m,39), f=m.fields;
+  const d={title:m.type,amount:amt&&+amt?money(amt,cur):'',outcome:null,card:'',terminal:''};
+  if(m.protocol==='NDC'){
+    d.title=m.summary.split(' · ')[0]; d.extra=m.summary.split(' · ').slice(1).join(' · ');
+    if(m.code==='11'){d.amount=f[8]&&+f[8].text?money(f[8].text).replace(/ \(.*/,''):'';d.extra='';const t=/\d{12,19}/.exec(f[5]?f[5].text:'');d.card=t?t[0]:'';}
+    d.terminal=f[1]?f[1].text:'';
+  }else{
+    const pc=val(m,3), nm=val(m,70); d.title=pc?TXN[pc.slice(0,2)]||`Processing code ${pc}`:nm?NETMGT[nm]||`Network code ${nm}`:m.type;
+    if(m.code[1]==='4') d.title='Reversal: '+d.title.toLowerCase();
+    d.title=d.title.replace(/ \((bank|scheme)-specific\)| \(common usage\)/,'');
+    d.card=(val(m,2)||'').trim(); d.terminal=(val(m,41)||'').trim();
+    if(rc!==undefined&&isResp(m)){const ok=/^0?00$|^10$/.test(rc);d.outcome={ok,text:m.fields.find(x=>x.de===39).notes[0]||rc,rc};}
+  }
+  return d;
+}
+function add(list,meta={}){
+  if(!list.length) return;
+  const off=msgs.length;
+  list.forEach(m=>{const x={...m,...meta,edits:{}};if(x.pair!==undefined)x.pair+=off;x.d=describe(x);msgs.push(x);});
+  pairMessages(msgs);
+}
+function select(i,t){
+  if(i!==sel) tab='fields';
+  building=false;
+  sel=i; if(t) tab=t; editing=-1; renderList(); renderDetail();
+}
+const visible=()=>{
+  const q=$('search').value.trim().toLowerCase(), k=$('filter').value;
+  return msgs.map((m,i)=>i).filter(i=>{
+    const m=msgs[i];
+    if(k==='req'&&isResp(m)||k==='resp'&&!isResp(m)||k==='declined'&&!(m.d.outcome&&!m.d.outcome.ok)||k==='warn'&&!m.warnings.length||k==='edited'&&!nEdits(m)) return false;
+    return !q||[m.code,m.summary,m.label,m.peer,...m.fields.filter(f=>!masked||!f.sensitive).map(f=>f.text)].join('\n').toLowerCase().includes(q);
+  });
+};
+function renderList(){
+  const vis=visible();
+  $('list').innerHTML=vis.map(i=>{
+    const m=msgs[i],d=m.d,o=d.outcome;
+    const line=[m.code,isResp(m)?'response':m.protocol==='NDC'&&m.dir?'to host':'request',m.time?new Date(m.time).toLocaleTimeString():'',m.label].filter(Boolean).join(' · ');
+    const flag=o?`<span class="${o.ok?'good':'bad'}">${o.ok?'Approved':'Declined '+esc(o.rc)}</span>`:nEdits(m)?'Edited':'';
+    return `<button class="row" data-sel="${i}"${i===sel?' aria-current="true"':''}><span class="t">${esc(d.title)}</span><span class="a">${esc(d.amount)}</span><span class="s">${esc(line)}</span><span class="s">${m.warnings.length?'<span class="warn" title="Has warnings">⚠</span> ':''}${flag}</span></button>`;
+  }).join('')||`<p class="empty">${msgs.length?'No messages match.':'No messages yet. Paste some, load an example or start a live capture.'}</p>`;
+  $('count').textContent=vis.length===msgs.length?`${msgs.length} message${msgs.length===1?'':'s'}`:`${vis.length} of ${msgs.length}`;
+  $('failed').innerHTML=failed.length?`<div class="notice">${failed.length} item${failed.length>1?'s':''} could not be read as NDC or ISO 8583. <button class="link" id="dismiss">Dismiss</button>${failed.filter(x=>!masked||/pcap/.test(x)).slice(0,5).map(x=>'<br>'+esc(x)).join('')}</div>`:'';
+}
+function renderDetail(){
+  const m=msgs[sel];
+  $('paste').hidden=!!m||building; $('build').hidden=!building; $('detail').hidden=!m; if(!m) return;
+  const d=m.d, facts=[];
+  if(d.outcome) facts.push(['Result',`<span class="${d.outcome.ok?'good':'bad'}">${esc(d.outcome.text)}</span>`]);
+  if(d.amount) facts.push(['Amount',esc(d.amount)]);
+  if(d.card) facts.push(['Card',`<span class="mono">${esc(shown(d.card,'pan'))}</span>`]);
+  if(d.terminal) facts.push(['Terminal',esc(d.terminal)]);
+  if(d.extra) facts.push(['Details',esc(d.extra)]);
+  if(val(m,11)) facts.push(['Trace number',esc(val(m,11))]);
+  if(m.pair!==undefined) facts.push([isResp(m)?'Request':'Response',`<button class="link" data-sel="${m.pair}">Open ${esc(msgs[m.pair].code)}</button>`]);
+  const tabs=[['fields','Fields']];
+  if(m.emv) tabs.push(['emv',`EMV (${m.emv.length})`]);
+  if(m.statement) tabs.push(['statement','Mini-statement']);
+  if(m.pair!==undefined) tabs.push(['compare','Compare']);
+  tabs.push(['hex','Hex'],['rebuild',nEdits(m)?`Rebuilt packet (${nEdits(m)})`:'Rebuilt packet']);
+  if(!tabs.some(t=>t[0]===tab)) tab='fields';
+  $('detail').innerHTML=`<h2>${esc(d.title)}</h2><p class="sub">${esc([m.type+' '+m.code,m.protocol,m.format,m.frame?m.frame.label+' prefix':'',m.headerRaw&&m.headerRaw.length?m.headerLabel:'',m.bytes.length+' bytes'].filter(Boolean).join(' · '))}</p>
+    ${m.label||m.peer?`<p class="sub">${esc([m.label,m.captured,m.peer].filter(Boolean).join(' · '))}</p>`:''}
+    <dl class="facts">${facts.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    ${m.warnings.length?`<div class="notice">${m.warnings.map(esc).join('<br>')}</div>`:''}
+    <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button role="tab" data-tab="${k}" aria-selected="${k===tab}">${l}</button>`).join('')}</div>
+    <div role="tabpanel">${({fields:viewFields,emv:viewEmv,statement:viewStatement,compare:viewCompare,hex:viewHex,rebuild:viewRebuild})[tab](m)}</div>`;
+  const e=$('edit'); if(e){e.value=m.edits[editing]??m.fields[editing].text;e.focus();}
+}
+const table=(head,rows)=>`<div class="scroll"><table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+function rebuildError(m){try{rebuild(m,m.edits);return '';}catch(e){return e.message;}}
+function viewFields(m){
+  const err=rebuildError(m);
+  return (err?`<div class="notice err">${esc(err)}</div>`:'')+(m.protocol==='NDC'?'':'<div class="bar"><button class="btn" id="restructure">Add or remove fields</button><span class="note">Opens a copy in the builder. This message stays as it is.</span></div>')+table(['Field','Name','Value'],m.fields.map((f,i)=>{
+    const ed=m.edits[i]!==undefined, t=ed?m.edits[i]:f.text, hide=masked&&f.sensitive;
+    const v=i===editing?`<input class="edit" id="edit" autocomplete="off" spellcheck="false" aria-label="${esc(f.name)}"><div class="note">Enter to apply, Esc to cancel. Use \\xNN for binary bytes.</div>`
+      :`<button class="val${t?'':' none'}" data-edit="${i}" title="Click to edit">${t?esc(shown(t,f.sensitive)):'empty'}</button>`;
+    const notes=ed?[`Was ${shown(f.text,f.sensitive)||'empty'}`]:hide&&f.sensitive!=='emv'?[]:f.notes;
+    return `<tr${ed?' class="edited"':''}><td class="id">${f.id}</td><td class="nm">${esc(f.name)}</td><td class="vl">${v}${notes.map(n=>`<div class="note">${esc(n)}</div>`).join('')}${ed?`<button class="link" data-reset="${i}">Undo edit</button>`:''}</td></tr>`;
+  }));
+}
+const viewEmv=m=>table(['Tag','Name','Value'],m.emv.map(t=>`<tr><td class="id">${t.tag}</td><td class="nm">${esc(t.name)}</td><td class="vl"><span class="mono">${esc(shown(t.val,t.sensitive))}</span>${t.decoded&&!(masked&&t.sensitive)?`<div class="note">${esc(t.decoded)}</div>`:''}</td></tr>`));
+const hiddenNote='<p class="empty">Hidden while card data is masked. Turn off masking to see it.</p>';
+const viewStatement=m=>masked?hiddenNote:table(['Date','Type','Description','Amount'],m.statement.rows.map(r=>`<tr><td>${esc(r.date)}</td><td>${r.type}</td><td>${esc(r.description)}</td><td class="num">${esc(r.amount)}</td></tr>`));
+function viewCompare(m){
+  const o=msgs[m.pair], [q,r]=isResp(m)?[o,m]:[m,o], ids=[...new Set([...q.fields,...r.fields].map(f=>f.de))].sort((a,b)=>a-b);
+  const cell=f=>f?`<span class="mono">${esc(shown(f.text,f.sensitive))}</span>`:'<span class="note">not sent</span>';
+  return '<p class="note" style="margin-bottom:10px">Highlighted rows are in both messages with different values.</p>'+table(['Field','Name','Request','Response'],ids.map(d=>{
+    const a=q.fields.find(f=>f.de===d), b=r.fields.find(f=>f.de===d);
+    return `<tr${a&&b&&a.text.trim()!==b.text.trim()?' class="diff"':''}><td class="id">DE${d}</td><td>${esc((a||b).name)}</td><td class="vl">${cell(a)}</td><td class="vl">${cell(b)}</td></tr>`;
+  }));
+}
+function viewHex(m){
+  if(masked) return hiddenNote;
+  let out='';
+  for(let i=0;i<m.bytes.length;i+=16){
+    const row=m.bytes.slice(i,i+16), sep=b=>b===FS||b===GS;
+    out+=`<span class="off">${i.toString(16).toUpperCase().padStart(4,'0')}</span>  ${row.map(b=>sep(b)?`<span class="sep">${hx(b)}</span>`:hx(b)).join(' ')}${'   '.repeat(16-row.length)}  ${row.map(b=>sep(b)?'<span class="sep">|</span>':b>=0x20&&b<0x7F?esc(String.fromCharCode(b)):'.').join('')}\n`;
+  }
+  return `<pre>${out}</pre>`;
+}
+const FORMATS={raw:'Hex',text:'Text',echo:'Echo Mirage',wireshark:'Wireshark',python:'Python',c:'C array'};
+function formatPacket(m,bytes){
+  if(fmt==='raw') return bytes.map(hx).join(' ');
+  if(fmt==='text') return show(bytes);
+  if(fmt==='c'){const r=[];for(let i=0;i<bytes.length;i+=16)r.push('  '+bytes.slice(i,i+16).map(b=>'0x'+hx(b)).join(', '));return `uint8_t pkt[] = {\n${r.join(',\n')}\n};`;}
+  if(fmt==='python') return `pkt = b"${bytes.map(b=>'\\x'+hx(b).toLowerCase()).join('')}"`;
+  const out=fmt==='echo'?[(m.header||'TCP:Sent 0 bytes to 0.0.0.0:0').replace(/\d+(?=\s+bytes)/i,bytes.length)]:[];
+  for(let i=0;i<bytes.length;i+=16){
+    const row=bytes.slice(i,i+16);
+    out.push(`${i.toString(16).toUpperCase().padStart(4,'0')}${fmt==='echo'?':':' '} ${row.map(hx).join(' ').padEnd(49)} ${row.map(b=>(b>=0x20&&b<0x7F)?String.fromCharCode(b):'.').join('')}`);
+  }
+  return out.join('\n');
+}
+function viewRebuild(m){
+  const err=rebuildError(m); rebuilt=err?'':formatPacket(m,rebuild(m,m.edits));
+  return `${err?`<div class="notice err">Cannot rebuild: ${esc(err)}</div>`:''}${nEdits(m)&&m.hasMac?'<div class="notice">This message has a MAC, which no longer matches the edited data.</div>':''}
+    <div class="bar"><div class="seg">${Object.entries(FORMATS).map(([k,l])=>`<button data-fmt="${k}" aria-pressed="${k===fmt}">${l}</button>`).join('')}</div><span class="gap"></span>
+    ${nEdits(m)?'<button class="btn" id="undo-all">Undo all edits</button>':''}<button class="btn" id="save">Download</button><button class="btn primary" id="copy">Copy</button></div>
+    ${err?'':masked?'<p class="empty">Preview hidden while card data is masked. Copy and Download still give the full packet.</p>':`<pre class="wrapit">${esc(rebuilt)}</pre>`}`;
+}
+// ----- Builder -----
+const FRAME_OPTIONS=[['None',null],...FRAMES.flatMap(f=>[[f.label,{...f,incl:false}],[f.label+' (includes itself)',{...f,incl:true}]])];
+const HEADERS={none:['None',''],b24:['BASE24','ISO005000077'],tpdu:['TPDU','\\x60\\x00\\x01\\x00\\x00'],custom:['Custom',null]};
+const headerKind=h=>!h?'none':/^ISO\d{9}$/.test(h)?'b24':/^`/.test(h)||/^\\x6[08]/.test(h)?'tpdu':'custom';
+const MTIS=['0100','0110','0120','0130','0200','0210','0220','0230','0400','0410','0420','0430','0800','0810','1100','1110','1200','1210','1420','1430','1804','1814'];
+const mtiName=c=>/^[012][1-8][0-5][0-5]$/.test(c)?M_CLASS[c[1]]+' '+M_FUNC[c[2]]+M_ORIG[c[3]]:'';
+function blankDraft(){
+  const d={mti:'0200',fields:[[3,'000000'],[4,'000000000000'],[7,''],[11,''],[12,''],[13,''],[41,'ATM00001'],[49,'818']].map(([de,value])=>({de,value})),enc:ENCS[0],dialect:'standard',header:'',frame:null,rawEmv:false};
+  stampDraft(d); return d;
+}
+function openBuilder(d){
+  draft=d||draft||blankDraft(); sel=-1; editing=-1; building=true; renderList(); renderDetail(); renderBuilder(); $('main').scrollTop=0;
+}
+function renderBuilder(){
+  const d=draft, opt=(v,l,on)=>`<option value="${esc(v)}"${on?' selected':''}>${esc(l)}</option>`, kind=d.custom?'custom':headerKind(d.header);
+  const fi=FRAME_OPTIONS.findIndex(([,f])=>d.frame?f&&f.size===d.frame.size&&f.incl===d.frame.incl:!f), used=new Set(d.fields.map(f=>f.de));
+  d.fields.sort((a,b)=>a.de-b.de);
+  $('build').innerHTML=`<h2>Build an ISO 8583 message</h2><p class="sub">The bitmap, field lengths and length prefix are worked out for you.</p>
+    <div class="form">
+      <label>Start from<select id="b-template"><option value="">Choose a template</option>${opt('blank','Blank financial request')}${Object.keys(EXAMPLES['ISO 8583']).map(k=>opt(k,k)).join('')}</select></label>
+      <label>Message type<input id="b-mti" class="mono" list="mtis" maxlength="4" value="${esc(d.mti)}" autocomplete="off"><datalist id="mtis">${MTIS.map(c=>`<option value="${c}">${mtiName(c)}</option>`).join('')}</datalist></label>
+      <label>Encoding<select id="b-enc">${ENC_NAMES.map((n,i)=>opt(i,n,d.enc===ENCS[i])).join('')}</select></label>
+      <label>Length prefix<select id="b-frame">${FRAME_OPTIONS.map(([n],i)=>opt(i,n,i===fi)).join('')}</select></label>
+      <label>Header<select id="b-head">${Object.entries(HEADERS).map(([k,[n]])=>opt(k,n,k===kind)).join('')}</select></label>
+      ${kind==='none'?'':`<label>Header value<input id="b-header" class="mono" value="${esc(d.header)}" autocomplete="off" spellcheck="false"></label>`}
+    </div>
+    <div class="bar"><select id="b-add" aria-label="Add a field"><option value="">Add a field…</option>${Array.from({length:127},(_,i)=>i+2).filter(n=>canBuild(n)&&!used.has(n)).map(n=>opt(n,`DE${n}  ${specFor(d.mti,d.dialect,n)[3]}`)).join('')}</select>
+      <button class="btn" id="b-stamp">Set current time and new trace number</button><span class="gap"></span><button class="btn primary" id="b-save">Add to list</button></div>
+    <div id="b-status" aria-live="polite"></div>
+    ${table(['Field','Name','Value',''],d.fields.map(f=>{const s=specFor(d.mti,d.dialect,f.de);
+      return `<tr><td class="id">DE${f.de}</td><td class="nm">${esc(s[3])}</td><td class="vl"><input class="bfield${masked&&s[4]?' secret':''}" id="b-${f.de}" data-de="${f.de}" value="${esc(f.value)}" aria-label="${esc(s[3])}" aria-describedby="bn-${f.de}" autocomplete="off" spellcheck="false"><div class="note" id="bn-${f.de}"></div></td><td><button class="btn quiet" data-remove="${f.de}" aria-label="Remove DE${f.de}">Remove</button></td></tr>`;}))}`;
+  checkBuilder();
+}
+function checkBuilder(){
+  const d=draft, r=composeIso(d), n=Object.keys(r.errors).length;
+  d.fields.forEach(f=>{
+    const s=specFor(d.mti,d.dialect,f.de), e=r.errors[f.de], el=$('bn-'+f.de), parsed=r.msg&&r.msg.fields.find(x=>x.de===f.de);
+    if(!el) return;
+    el.className='note'+(e?' bad':''); $('b-'+f.de).setAttribute('aria-invalid',!!e);
+    el.textContent=e?`${e}. ${specText(s)}.`:[r.padded[f.de]!==undefined?`Padded to ${s[1]} ${s[0]==='n'?'digits':'characters'}`:'',...(parsed&&!(masked&&s[4]&&f.de!==55)?parsed.notes:[])].filter(Boolean).join(' · ')||specText(s);
+  });
+  $('b-mti').setAttribute('aria-invalid',!!r.errors.mti);
+  const general=['mti','header','message'].filter(k=>r.errors[k]).map(k=>({mti:'Message type: ',header:'Header: ',message:''})[k]+r.errors[k]);
+  $('b-status').innerHTML=n?`<div class="notice err">${general.map(esc).join('<br>')||`${n} field${n>1?'s need':' needs'} fixing: ${Object.keys(r.errors).map(k=>'DE'+k).join(', ')}`}</div>`
+    :`<p class="note" style="margin-bottom:12px">${esc([r.msg.summary,r.msg.bytes.length+' bytes','bitmap '+r.msg.bitmap].join(' · '))}${r.msg.hasMac?'<br>The MAC is sent as typed. It is not calculated.':''}</p>`;
+  $('b-save').disabled=n>0;
+  return r;
+}
+function buildChange(e){
+  const t=e.target, d=draft;
+  if(t.id==='b-template'){if(!t.value)return;draft=t.value==='blank'?blankDraft():draftFrom(parseInput(EXAMPLES['ISO 8583'][t.value]()).messages[0]);}
+  else if(t.id==='b-enc'){d.enc=ENCS[t.value];d.rawEmv=d.enc.bmp==='bin';}
+  else if(t.id==='b-frame') d.frame=FRAME_OPTIONS[t.value][1];
+  else if(t.id==='b-head'){const v=HEADERS[t.value][1];d.custom=t.value==='custom';if(v!==null)d.header=v;d.dialect=t.value==='b24'?'BASE24':'standard';}
+  else if(t.id==='b-add'){
+    if(!t.value) return;
+    const de=+t.value; d.fields.push({de,value:''}); renderBuilder(); $('b-'+de).focus(); $('b-'+de).scrollIntoView({block:'center'}); return;
+  }
+  else if(t.id==='b-mti'){if(!/^[012][1-8][0-5][0-5]$/.test(d.mti)) return;}
+  else return;
+  const id=t.id; renderBuilder(); if($(id)) $(id).focus();
+}
+$('build').addEventListener('change',buildChange);
+$('build').addEventListener('input',e=>{
+  const t=e.target;
+  if(t.dataset.de) draft.fields.find(f=>f.de===+t.dataset.de).value=t.value;
+  else if(t.id==='b-mti') draft.mti=t.value;
+  else if(t.id==='b-header') draft.header=t.value;
+  else return;
+  checkBuilder();
+});
+$('build').addEventListener('click',e=>{
+  const t=e.target.closest('button'); if(!t) return;
+  if(t.dataset.remove){draft.fields=draft.fields.filter(f=>f.de!==+t.dataset.remove);renderBuilder();$('b-add').focus();}
+  else if(t.id==='b-stamp'){stampDraft(draft);renderBuilder();$('b-stamp').focus();}
+  else if(t.id==='b-save'){const r=composeIso(draft);if(!r.msg)return;add([{...r.msg,label:'Built here'}]);select(msgs.length-1);}
+});
+function commit(keep){
+  const i=editing, e=$('edit'), m=msgs[sel]; if(i<0||!e) return;
+  editing=-1;
+  if(keep){if(e.value===m.fields[i].text)delete m.edits[i];else m.edits[i]=e.value;}
+  renderList(); renderDetail();
+}
+async function copyText(text){
+  try{await navigator.clipboard.writeText(text);return true;}
+  catch(e){ // clipboard API refused or missing: use the older copy command
+    const a=document.createElement('textarea'); a.value=text; a.style.cssText='position:fixed;opacity:0'; document.body.append(a); a.select();
+    const ok=document.execCommand('copy'); a.remove(); return ok;
+  }
+}
+function download(name,text,type){
+  const a=document.createElement('a'), u=URL.createObjectURL(new Blob([text],{type}));
+  a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
+}
+function load(text){
+  const first=msgs.length, r=parseInput(text);
+  add(r.messages); failed=r.failed;
+  if(!r.messages.length&&!failed.length&&text.trim()) failed=[text.trim().slice(0,60)];
+  if(r.messages.length){$('inp').value='';select(first);}else renderList();
+}
+async function openFiles(files){
+  for(const f of files){
+    const b=new Uint8Array(await f.arrayBuffer());
+    if(PcapReader.matches(b)){
+      const first=msgs.length;
+      try{readPcapFile(b).forEach(addCaptured);}catch(e){failed.push(`${f.name}: ${e.message}`);}
+      if(msgs.length>first) select(first); else renderList();
+    }else if(toHex(b.slice(0,4))==='0A0D0D0A'){failed.push(`${f.name}: pcapng is not supported. Save it as classic pcap in Wireshark.`);renderList();
+    }else load(new TextDecoder(b[0]===0xFF&&b[1]===0xFE?'utf-16le':'utf-8').decode(b));
+  }
+}
+function addCaptured({time,peer,bytes}){
+  const r=parseBytes(bytes);
+  if(r) add(r,{time,peer}); else failed.push(toHex(bytes.slice(0,30)));
+}
+// ----- Live capture: only when the page is served by live/bridge.js -----
+let queued=false;
+function connectLive(){
+  const key=new URLSearchParams(location.search).get('k');
+  if(location.protocol!=='http:'||!key) return;
+  const es=new EventSource('/events?k='+encodeURIComponent(key)), pill=$('live');
+  const set=(cls,text)=>{pill.className='btn '+cls;pill.textContent=text;};
+  es.addEventListener('source',e=>set('on','Live: '+JSON.parse(e.data)));
+  es.onmessage=e=>{
+    const x=JSON.parse(e.data);
+    if(x.text!==undefined){const r=parseInput(x.text);add(r.messages,{time:x.time});failed.push(...r.failed);}
+    else addCaptured({time:x.time,peer:x.peer,bytes:fromHex(x.hex)});
+    if(!queued){queued=true;setTimeout(()=>{queued=false;const l=$('list'),end=l.scrollHeight-l.scrollTop-l.clientHeight<60;renderList();if(end)l.scrollTop=l.scrollHeight;},100);}
+  };
+  es.onerror=()=>set('lost','Live capture disconnected');
+}
+// ----- Events -----
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button'); if(!t) return;
+  const d=t.dataset, m=msgs[sel];
+  if(d.sel!==undefined) select(+d.sel);
+  else if(d.tab){tab=d.tab;editing=-1;renderDetail();}
+  else if(d.edit!==undefined){editing=+d.edit;renderDetail();}
+  else if(d.reset!==undefined){delete m.edits[d.reset];renderList();renderDetail();}
+  else if(d.fmt){fmt=d.fmt;renderDetail();}
+  else if(t.id==='restructure') openBuilder(draftFrom(m));
+  else if(t.id==='undo-all'){m.edits={};renderList();renderDetail();}
+  else if(t.id==='copy'&&rebuilt) copyText(rebuilt).then(ok=>{t.textContent=ok?'Copied':'Copy failed, use Download';});
+  else if(t.id==='save'&&rebuilt) download('packet.'+({c:'c',python:'py'}[fmt]||'txt'),rebuilt,'text/plain');
+  else if(t.id==='dismiss'){failed=[];renderList();}
+});
+document.addEventListener('keydown',e=>{
+  if(e.target.id==='edit'){if(e.key==='Enter')commit(true);else if(e.key==='Escape')commit(false);}
+  else if(e.target.id==='inp'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)) load($('inp').value);
+  else if((e.key==='ArrowDown'||e.key==='ArrowUp')&&e.target.closest('#list')){
+    const v=visible(), i=v[v.indexOf(sel)+(e.key==='ArrowDown'?1:-1)];
+    e.preventDefault(); if(i!==undefined){select(i,tab);const r=document.querySelector(`#list [data-sel="${i}"]`);r.focus();r.scrollIntoView({block:'nearest'});}
+  }
+});
+// Clicking away applies the edit. Redrawing waits until the click has finished, so its target still exists.
+let pressing=false, redraw=false;
+const settle=()=>setTimeout(()=>{pressing=false;if(redraw){redraw=false;renderList();if(editing<0)renderDetail();}});
+document.addEventListener('pointerdown',()=>{pressing=true;},true);
+document.addEventListener('pointerup',settle,true);
+document.addEventListener('pointercancel',settle,true);
+document.addEventListener('focusout',e=>{
+  if(e.target.id!=='edit'||editing<0) return;
+  const m=msgs[sel], v=e.target.value;
+  if(v===m.fields[editing].text) delete m.edits[editing]; else m.edits[editing]=v;
+  editing=-1; redraw=true; if(!pressing) settle();
+});
+$('btn-build').onclick=()=>openBuilder();
+$('btn-new').onclick=()=>{select(-1);$('inp').focus();};
+$('btn-parse').onclick=()=>load($('inp').value);
+$('btn-file').onclick=()=>$('file').click();
+$('file').onchange=e=>{openFiles([...e.target.files]).then(()=>{e.target.value='';});};
+document.addEventListener('dragover',e=>{e.preventDefault();$('paste').classList.add('drop');});
+document.addEventListener('dragleave',()=>$('paste').classList.remove('drop'));
+document.addEventListener('drop',e=>{e.preventDefault();$('paste').classList.remove('drop');if(e.dataTransfer.files.length)openFiles([...e.dataTransfer.files]);});
+$('btn-clear').onclick=()=>{msgs=[];failed=[];select(-1);};
+$('btn-json').onclick=()=>{if(msgs.length)download('messages.json',JSON.stringify(msgs.map(m=>exportView(m,masked)),null,2),'application/json');};
+$('search').oninput=$('filter').onchange=renderList;
+$('mask').onchange=e=>{masked=e.target.checked;renderList();renderDetail();if(building)renderBuilder();};
+$('live').onclick=()=>$('live-help').showModal();
+$('live-close').onclick=()=>$('live-help').close();
+const setTheme=t=>{document.documentElement.dataset.theme=t;$('theme').textContent=t==='dark'?'Light':'Dark';};
+$('theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';setTheme(t);try{localStorage.setItem('theme',t);}catch(e){/* storage blocked */}};
+let saved; try{saved=localStorage.getItem('theme');}catch(e){/* storage blocked */}
+setTheme(saved||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+$('examples').innerHTML='<option value="">Load an example</option>'+Object.entries(EXAMPLES).map(([g,o])=>`<optgroup label="${g}">${Object.keys(o).map(k=>`<option value="${esc(g+'|'+k)}">${esc(k)}</option>`).join('')}</optgroup>`).join('');
+$('examples').onchange=e=>{if(!e.target.value)return;const [g,k]=e.target.value.split('|');e.target.value='';load(EXAMPLES[g][k]());};
+renderList(); connectLive();
+</script>
+</body>
+</html>
